@@ -79,15 +79,11 @@ python -m venv .venv
 
 版本号写在 `app.json`。采用[语义化版本](https://semver.org/lang/zh-CN/)，变更记录在 [CHANGELOG.md](CHANGELOG.md)。
 
-## 代码签名政策
+## 打包
 
-Windows 安装程序由 GitHub Actions 上的 [Build 工作流](.github/workflows/build.yml)从本仓库打了标签的源码打包。代码签名已向 SignPath Foundation 开源计划申请，通过前发布文件没有签名。通过后：Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)（由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 签发）。
+发布的安装程序由维护者在本机用 `build.py` 打包，没有代码签名。运行前请核对 Release 页面公布的 SHA-256。
 
-- 提交与审核：[liliwiki](https://github.com/liliwiki)
-- 批准签名：[liliwiki](https://github.com/liliwiki)
-- 只签本仓库构建出的程序。第三方文件保留原作者的签名或不签名（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
-
-### 隐私
+## 隐私
 
 本程序不收集、不上传个人数据，只在这些功能里联网：
 

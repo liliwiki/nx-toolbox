@@ -79,15 +79,11 @@ Set `NXTOOLBOX_FAKE_SD=<folder>` to treat an ordinary folder as a storage card w
 
 The version is in `app.json`. Releases follow [Semantic Versioning](https://semver.org/); changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
-## Code signing policy
+## Builds
 
-Windows release builds are produced by the [Build workflow](.github/workflows/build.yml) on GitHub Actions from the tagged source in this repository. Code signing has been requested from the SignPath Foundation open source program; until it is granted, release files are unsigned. Once granted: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+Release installers are built locally by the maintainer with `build.py` and are not code-signed. Verify the SHA-256 published on the Release page.
 
-- Committers and reviewers: [liliwiki](https://github.com/liliwiki)
-- Approvers (sign releases): [liliwiki](https://github.com/liliwiki)
-- Only binaries built from this repository are signed. Third-party files keep their original publisher's signature or none (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
-
-### Privacy
+## Privacy
 
 This program does not collect or send personal data. It contacts the network only for these features:
 
