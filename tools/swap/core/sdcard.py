@@ -78,7 +78,9 @@ def info(path: str) -> dict:
 
 STAMP_DEPTH = 4                  # 往下看几层：装固件、拷 MOD、删插件都会动到这几层
 STAMP_MAX_ENTRIES = 20000        # 卡上东西特别多时只看前面这些，免得每次轮询都很慢
-STAMP_SKIP = {"emummc", "nintendo", "system volume information", "$recycle.bin"}   # 系统数据很大，只看在不在
+STAMP_SKIP = {"emummc", "nintendo"}     # 系统数据很大，只看在不在
+# 电脑自己建的文件夹，插上卡就可能冒出来，和换包无关，完全不看
+STAMP_IGNORE = {"system volume information", "$recycle.bin", ".trashes", ".spotlight-v100", ".fseventsd"}
 
 
 def stamp(path: str) -> str:
@@ -93,6 +95,8 @@ def stamp(path: str) -> str:
         except OSError:
             continue
         for entry in entries:
+            if depth == 0 and entry.name.lower() in STAMP_IGNORE:
+                continue
             count += 1
             name = rel + "/" + entry.name
             try:

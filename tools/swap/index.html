@@ -75,7 +75,7 @@
 <script>
 let api;
 const S = { page: 'update', phase: 'empty', cards: [], card: null, plan: null, source: { kind: 'none' }, sourceBusy: true,
-  open: new Set(), openDirs: new Set(), lazy: new Map(), loading: new Set(), justOpened: null, opts: {}, done: null, job: false, skip: null, notice: '', stamp: null };
+  open: new Set(), openDirs: new Set(), lazy: new Map(), loading: new Set(), justOpened: null, opts: {}, done: null, job: false, skip: null, notice: '', stamp: null, planNo: 0 };
 const VIEW = {};
 const POLL_CARDS_MS = 1500, POLL_STAMP_MS = 3000;   // 认卡 1.5 秒一次；卡上内容 3 秒看一次，变了就重新计算
 const STEP_CLEAN = '清理旧文件', STEP_INSTALL = '安装新文件', STEP_VERIFY = '校验';
@@ -87,18 +87,23 @@ const { drawSide, nav, draw, follow } = toolShell({ state: S, api: () => api, br
 
 /* ---------- 存储卡 ---------- */
 async function watchCards() {
-  let lastStamp = 0;
+  let lastStamp = 0, seen = null;     // seen：上次看到的、和 S.stamp 不一样的指纹
   for (;;) {
     try {
       if (S.job) { /* 任务进行中不打扰 */ }
       else if (S.card) {
         const card = S.card, r = await api.card(card.path);
         if (r.error && S.card === card && !S.job) { S.notice = '存储卡已断开。再插上会自动识别。'; reset(); }
-        else if (r.card && S.stamp && S.phase !== 'run' && Date.now() - lastStamp >= POLL_STAMP_MS) {
+        else if (r.card && S.plan && S.phase !== 'run' && Date.now() - lastStamp >= POLL_STAMP_MS) {
           lastStamp = Date.now();
-          const st = await api.card_stamp(card.path);
-          // 卡上的东西变了（装了固件、恢复了快照、在资源管理器里拷了文件）：重新读卡、重新计算
-          if (st.stamp && st.stamp !== S.stamp && S.card === card && !S.job) cardChanged(r.card);
+          const base = S.stamp, no = S.planNo, st = await api.card_stamp(card.path);
+          // 取指纹的时候做过任务或者重新算过，这个指纹就过时了，不能拿来比
+          if (!st.stamp || S.card !== card || S.job || S.planNo !== no || S.stamp !== base) seen = null;
+          else if (!base) S.stamp = st.stamp;
+          else if (st.stamp === base) seen = null;
+          // 有人在外面改了卡（比如在资源管理器里拷文件）：等两次看到的一样，也就是改完了，再重新计算
+          else if (st.stamp !== seen) seen = st.stamp;
+          else { seen = null; await refreshCard(); }
         }
       } else {
         const cards = await api.cards();
@@ -114,16 +119,20 @@ async function watchCards() {
     await sleep(POLL_CARDS_MS);
   }
 }
-function cardChanged(card) {
-  S.card = card;
-  if (S.phase === 'done') { S.phase = 'ready'; S.done = null; }
-  if (S.page === 'update' && S.phase === 'ready') draw(true);    // 先刷新卡的信息和剩余空间，计划算好后再刷一次
-  loadPlan();
+/* 卡上的内容变了：重新读卡、重新计算，原地更新页面。停在"完成"页的话只更新文件列表，不离开完成页 */
+async function refreshCard() {
+  const card = S.card; if (!card) return;
+  const r = await api.card(card.path);
+  if (S.card !== card) return;
+  if (r.card) S.card = r.card;
+  await loadPlan();
 }
+/* 任务开始了：之前取的指纹和正在算的计划都作废 */
+function cardBusy() { S.planNo++; S.stamp = null; }
 function pick(card) { S.card = card; S.phase = 'ready'; S.plan = null; S.done = null; S.notice = ''; if (S.page === 'update') draw(); loadPlan(); }
 /* 用户改了勾选：如果还停在"完成"页，就回到可以再次更新的状态 */
 function replan() { if (S.phase === 'done') { S.phase = 'ready'; S.done = null; paintHero(); } loadPlan(); }
-function reset() { S.card = null; S.plan = null; S.stamp = null; S.done = null; S.phase = 'empty'; S.cards = []; S.open.clear(); S.openDirs.clear(); S.lazy.clear(); draw(); }
+function reset() { S.planNo++; S.card = null; S.plan = null; S.stamp = null; S.done = null; S.phase = 'empty'; S.cards = []; S.open.clear(); S.openDirs.clear(); S.lazy.clear(); draw(); }
 async function pickFolder() {
   const r = await api.pick_card();
   if (r.cancelled) return;
@@ -148,13 +157,19 @@ async function loadSource(kind) {
 }
 async function loadPlan() {
   if (!S.card) return;
-  const card = S.card, st = await api.card_stamp(card.path), plan = await api.plan(card.path);
-  if (S.card !== card) return;
-  if (st.stamp) S.stamp = st.stamp;     // 先取指纹再算：算的过程中卡又变了，下一轮还会再算一次
+  const card = S.card, no = ++S.planNo, st = await api.card_stamp(card.path), plan = await api.plan(card.path);
+  if (S.card !== card || S.planNo !== no) return;
   if (plan.error) { await tell('这张卡用不了', esc(plan.error)); reset(); return; }
-  S.plan = plan; S.lazy.clear(); S.source = plan.source.kind === 'none' && S.source.error ? { ...plan.source, error: S.source.error } : plan.source;
-  if (S.page !== 'update') return;
-  if (S.phase === 'ready') draw(true); else if (S.phase === 'done') paintGroups();
+  // 点开过的文件夹先读好新内容再换上，免得列表闪一下"正在读取"
+  const dirs = new Map();
+  for (const path of S.lazy.keys()) { const kids = await api.children(card.path, path); dirs.set(path, Array.isArray(kids) ? kids : []); }
+  if (S.card !== card || S.planNo !== no) return;
+  if (st.stamp) S.stamp = st.stamp;     // 先取指纹再算：算的过程中卡又变了，下一轮还会再算一次
+  S.plan = plan; S.lazy = dirs; S.source = plan.source.kind === 'none' && S.source.error ? { ...plan.source, error: S.source.error } : plan.source;
+  if (S.page !== 'update' || !$('#groups')) return;
+  const main = $('#main'), top = main.scrollTop;
+  paintDevice(); paintHero(); paintGroups();
+  main.scrollTop = top;
 }
 
 /* ---------- 更新页 ---------- */
@@ -175,15 +190,22 @@ VIEW.update = pg => {
   }
   const c = S.card;
   pg.innerHTML = `<div class="dev"><span class="ico">${ic('sd', 22)}</span><div><strong>${esc(c.label)}</strong><span class="small muted">${esc(c.letter)}${c.fs ? ' · ' + esc(c.fs) : ''}</span></div>
-      <div class="use"><div class="meter"><b id="mt"></b></div><div class="small faint" style="margin-top:4px">可用 ${c.free_gb} GB，共 ${c.total_gb} GB</div></div>
+      <div class="use"><div class="meter"><b id="mt"></b></div><div class="small faint" style="margin-top:4px" id="mtt"></div></div>
       <span class="sp"></span><button class="btn" id="chg">换一张卡</button></div>
     <div class="card pad hero" id="hero"></div><div id="groups" style="display:contents"></div>`;
-  const pct = c.total_gb ? Math.round(c.used_gb / c.total_gb * 100) : 0;
-  requestAnimationFrame(() => requestAnimationFrame(() => $('#mt') && ($('#mt').style.width = pct + '%')));
+  paintDevice();
   $('#chg').onclick = () => { if (S.job) return; S.skip = S.card.path; reset(); };
   paintGroups();
   if (S.phase === 'done') paintDone(); else paintHero();
 };
+
+/* 存储卡那一栏的已用和剩余空间 */
+function paintDevice() {
+  const c = S.card, el = $('#mtt'); if (!el || !c) return;
+  const text = `可用 ${c.free_gb} GB，共 ${c.total_gb} GB`, pct = c.total_gb ? Math.round(c.used_gb / c.total_gb * 100) : 0;
+  if (el.textContent !== text) el.textContent = text;
+  requestAnimationFrame(() => requestAnimationFrame(() => $('#mt') && ($('#mt').style.width = pct + '%')));
+}
 
 /* 正版系统、虚拟系统、密钥和证书可以取消保留，但要再确认一次 */
 const GUARD_WARNING = {
@@ -365,7 +387,7 @@ async function start() {
   if (!ok) return;
   const r = await api.start(S.card.path, plan.totals.delete);
   if (r.error) { tell('没有开始', esc(r.error)); if (r.replan) loadPlan(); return; }
-  S.phase = 'run'; $('#page').classList.add('locked'); $('#srcm')?.classList.remove('show'); $('#snaprow')?.remove();
+  S.phase = 'run'; cardBusy(); $('#page').classList.add('locked'); $('#srcm')?.classList.remove('show'); $('#snaprow')?.remove();
   $('#act').outerHTML = `<div class="prog" id="prog"><div class="row"><strong id="pl">准备中</strong><span class="sp"></span><span class="small muted" id="ps" style="font-variant-numeric:tabular-nums"></span></div><div class="pbar"><b id="pb"></b></div><div class="path" id="px"></div><div class="row"><button class="btn" id="stop">停止</button><span class="small faint">请不要拔出存储卡。</span></div></div>`;
   const eyebrow = $('#hero .eyebrow:not(.warn)'); if (eyebrow) eyebrow.textContent = has ? '正在更新' : '正在清理';
   let danger = false;
@@ -392,8 +414,8 @@ async function start() {
     return;
   }
   S.done = state.result; if (state.result.card) S.card = state.result.card;
-  S.phase = 'done'; S.plan = null; $('#page').classList.remove('locked');
-  paintDone(); paintGroups(); loadPlan();
+  S.phase = 'done'; S.plan = null; S.lazy.clear(); S.openDirs.clear(); $('#page').classList.remove('locked');
+  paintDone(); paintDevice(); paintGroups(); loadPlan();
 }
 
 function paintDone() {
@@ -452,10 +474,12 @@ VIEW.fw = async pg => {
     if (item.compatible === false && !await ask({ title: '可能不兼容', danger: true, ok: '仍然安装', body: `${esc(item.name)} 高于卡上大气层 ${S.card.ams} 支持的最高版本 ${data.hos}。建议先更新整合包再装这个固件。` })) return;
     const r = await api.firmware_install(S.card.path, item);
     if (r.error) { tell('没有开始', esc(r.error)); return; }
+    cardBusy();
     $$('[data-ins],[data-del]', pg).forEach(x => x.disabled = true);
     li.insertAdjacentHTML('beforeend', '<div class="pbar"><b></b></div>');
     const bar = li.querySelector('.pbar b'), d = li.querySelector('.d'), btn = li.querySelector('[data-ins]');
     const state = await follow(st => { bar.style.transform = `scaleX(${(st.step + st.frac) / st.steps.length})`; d.textContent = `${st.steps[st.step] || ''} ${st.detail}`; btn.textContent = Math.round((st.step + st.frac) / st.steps.length * 100) + '%'; });
+    refreshCard();     // 卡上多了固件（没装好也可能已经复制了一部分），更新页马上重新计算
     if (state.error) { await tell('固件没有装好', esc(state.error)); load(); return; }
     await load();
     tell('固件已放进存储卡', `<span class="mono sel">${esc(S.card.letter)}${S.card.is_drive ? '' : '\\'}${esc(state.result.folder)}\\</span><br><br>这一步只是把固件文件复制到卡上，系统还没有升级。把卡插回 Switch，打开 Daybreak，选择这个文件夹安装。`);
@@ -481,6 +505,7 @@ VIEW.snaps = async pg => {
       if (!await ask({ title: '恢复这个快照？', ok: '恢复', body: `会把 ${s.files} 个文件放回 <span class="mono">${esc(S.card.letter)}</span>，同名文件会被覆盖。` })) return;
       const r = await api.snapshot_restore(s.id, S.card.path);
       if (r.error) { tell('没有开始', esc(r.error)); return; }
+      cardBusy();
       $$('[data-r],[data-d]', pg).forEach(x => x.disabled = true);
       const state = await follow(st => { b.textContent = Math.round(st.frac * 100) + '%'; });
       if (state.error) await tell('没有恢复完', esc(state.error)); else toast(`已恢复 ${state.result.files} 个文件`);

@@ -383,6 +383,25 @@ class RulesOnCardTest(CardTest):
         self.assertNotIn("System Volume Information", root)
 
 
+class StampTest(CardTest):
+    def stamp(self) -> str:
+        return api.card_stamp(self.card)["stamp"]
+
+    def test_changes_when_files_change(self):
+        before = self.stamp()
+        self.assertEqual(self.stamp(), before)
+        write(self.root, "Firmware 20.0.0/a.nca", "nca")
+        self.assertNotEqual(self.stamp(), before)
+
+    def test_ignores_folders_made_by_the_computer(self):
+        for name in ("System Volume Information", "$RECYCLE.BIN"):
+            shutil.rmtree(self.root / name, ignore_errors=True)
+        before = self.stamp()
+        (self.root / "System Volume Information").mkdir()
+        (self.root / "$RECYCLE.BIN").mkdir()
+        self.assertEqual(self.stamp(), before)
+
+
 class RunOnCardTest(CardTest):
     def test_cleanup_then_restore_snapshot(self):
         plan = api.plan(self.card)
