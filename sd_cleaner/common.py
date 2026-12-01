@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 VERSION = "1.0.0"
 
 # 网络资源
-DEFAULT_PACKAGE_URL = "https://download.liliwiki.com/backup/xlcj/atmosphere.zip"
+DEFAULT_PACKAGE_URL = "https://download.nswiki.cn/hahappify/xlcj/atmosphere.zip"
+OLD_PACKAGE_URLS = {"https://download.liliwiki.com/backup/xlcj/atmosphere.zip"}   # 保存过的旧默认地址要换成现在的
 ONLINE_FIRMWARE_URL = "https://download.liliwiki.com/firmware/NS/"
 UPDATE_MANIFEST_URL = "https://download.liliwiki.com/toolbox/version.json"
 
@@ -99,6 +100,8 @@ def load_config(path: str = CONFIG_FILE) -> AppConfig:
                 "is_dark_theme", "auto_snapshot"):
         if key in data:
             setattr(config, key, data[key])
+    if config.package_url in OLD_PACKAGE_URLS:
+        config.package_url = DEFAULT_PACKAGE_URL
     if "keep_cheats_mods" not in data:
         if data.get("keep_cheats") or data.get("keep_mods"):
             config.keep_cheats_mods = True
