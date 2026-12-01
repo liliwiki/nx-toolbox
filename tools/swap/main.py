@@ -13,7 +13,9 @@ from nxhost.jobs import Cancelled, Job
 
 TOOL_ID = "swap"
 TOOL_NAME = "换包"
-DEFAULT_URL = "https://download.liliwiki.com/backup/xlcj/atmosphere.zip"
+DEFAULT_URL = "https://download.nswiki.cn/hahappify/xlcj/atmosphere.zip"
+# 以前的默认地址。保存设置时默认值也会写进文件，所以要认出来换成现在的，不能当成自定义地址
+OLD_DEFAULT_URLS = {"https://download.liliwiki.com/backup/xlcj/atmosphere.zip"}
 # patch_ids：读过的整合包里 exefs_patches 补丁的 Build ID，用来认出卡上哪些是系统补丁（见 core/patches.py）
 DEFAULTS = {"url": DEFAULT_URL, "snapshot": True, "read_sd": True, "groups": {}, "user": {}, "patch_ids": []}
 OPTION_KEYS = ("url", "snapshot", "read_sd")
@@ -65,7 +67,10 @@ class Api(BaseApi):
     # ---- 设置 ----
 
     def _settings(self) -> dict:
-        return shared.tool_settings(TOOL_ID, DEFAULTS)
+        settings = shared.tool_settings(TOOL_ID, DEFAULTS)
+        if settings["url"] in OLD_DEFAULT_URLS:
+            settings["url"] = DEFAULT_URL
+        return settings
 
     def _save(self, **patch) -> dict:
         return shared.update_tool_settings(TOOL_ID, DEFAULTS, patch)

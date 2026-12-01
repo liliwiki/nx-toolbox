@@ -88,7 +88,7 @@ Release installers are built locally by the maintainer with `build.py` and are n
 This program does not collect or send personal data. It contacts the network only for these features:
 
 - Update check: reads `https://download.liliwiki.com/toolbox/version.json` and, when you choose to update, downloads the installer from the same site.
-- Online packages: when you choose an online package or firmware, it reads the file list from, and downloads from, `https://download.liliwiki.com/` or a URL you enter.
+- Online packages: when you choose an online package or firmware, it reads the file list from, and downloads from, `https://download.nswiki.cn/` (packages), `https://download.liliwiki.com/` (firmware) or a URL you enter.
 - When WebView2 is missing, it opens Microsoft's download link in your browser if you agree.
 
 ## License and third-party content
