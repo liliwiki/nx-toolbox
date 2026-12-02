@@ -15,6 +15,16 @@
 .upd:active{transform:scale(.99)}
 .upd .dot{width:8px;height:8px;border-radius:50%;background:var(--blue)}
 .upd .go{display:inline-flex;align-items:center;gap:2px;font-weight:400}
+/* 更新窗口：这一版的一句话介绍，下面一条条要点 */
+.up-meta{margin-bottom:-4px}
+.up-head{font-size:15px;font-weight:600;line-height:1.45}
+.up-list{display:flex;flex-direction:column;gap:12px;padding:2px 0}
+.up-item{display:flex;gap:10px;align-items:flex-start}
+.up-item .up-ic{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;flex:none;margin-top:1px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--link)}
+.up-item strong{display:block;font-weight:600;font-size:14px;line-height:1.4}
+.up-item span.t{display:block;color:var(--muted);font-size:13px;line-height:1.5;margin-top:1px}
+.up-foot{padding:10px 12px;border-radius:10px;background:var(--fill);white-space:pre-wrap}
+.sheet-f .up-link{margin-right:auto}
 .picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
 .picks .pick{border-top:0;border-radius:16px;background:var(--surface);box-shadow:0 0 0 1px var(--hair);padding:16px 18px;transition:transform .35s var(--ease),box-shadow .3s}
 .picks .pick:hover{background:var(--surface);transform:translateY(-2px);box-shadow:0 0 0 1px var(--line),0 10px 24px #00000014}
@@ -173,15 +183,24 @@ VIEW.settings = pg => {
 
 /* ---------- 在线更新 ---------- */
 const UPDATE_POLL_MS = 200;
+// 清单里有拆好的要点就一条条显示；旧清单只有整段文字，原样显示
+function updateNotes(info) {
+  const items = info.highlights || [];
+  if (!items.length) return info.notes ? `<div class="sel" style="white-space:pre-wrap">${esc(info.notes)}</div>` : '';
+  return `${info.headline ? `<p class="up-head">${esc(info.headline)}</p>` : ''}
+    <div class="up-list">${items.map(h => `<div class="up-item"><span class="up-ic">${ic('check', 13)}</span><div>${h.title ? `<strong>${esc(h.title)}</strong>` : ''}<span class="t">${esc(h.text)}</span></div></div>`).join('')}</div>
+    ${info.footer ? `<p class="small muted up-foot">${esc(info.footer)}</p>` : ''}`;
+}
 function showUpdate(info) {
   sheet({
     title: `新版本 ${info.latest}`, sm: true,
-    body: `<p class="small muted">当前是 ${esc(info.current)}${info.date ? ` · ${esc(info.date)} 发布` : ''}${info.size ? ` · ${(info.size / 1048576).toFixed(1)} MB` : ''}</p>
-      ${info.notes ? `<div class="sel" style="white-space:pre-wrap">${esc(info.notes)}</div>` : ''}
+    body: `<p class="small muted up-meta">当前是 ${esc(info.current)}${info.date ? ` · ${esc(info.date)} 发布` : ''}${info.size ? ` · ${(info.size / 1048576).toFixed(1)} MB` : ''}</p>
+      ${updateNotes(info)}
       <div id="up-prog" hidden><div class="pbar"><b id="up-bar"></b></div><p class="small muted" id="up-text" style="margin-top:6px"></p></div>`,
-    foot: `<button class="btn" data-x>以后再说</button><button class="btn pri" id="up-go">下载并安装</button>`,
+    foot: `${info.link ? '<button class="btn txt up-link" id="up-notes">完整说明</button>' : ''}<button class="btn" data-x>以后再说</button><button class="btn pri" id="up-go">下载并安装</button>`,
     async onOpen(el) {
       const go = el.querySelector('#up-go'), text = () => el.querySelector('#up-text');
+      const notes = el.querySelector('#up-notes'); if (notes) notes.onclick = () => api.open_update_notes();
       const fail = message => { text().textContent = message; go.disabled = false; go.textContent = '重试'; go.dataset.s = ''; };
       go.onclick = async () => {
         if (go.dataset.s === 'ready') {

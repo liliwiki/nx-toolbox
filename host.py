@@ -119,7 +119,17 @@ class LauncherApi(BaseApi):
             self._update_info = update.check(VERSION)
         except Exception as exc:
             return {"error": f"检查不了更新：{errors.report(exc, '检查更新')}"}
-        return {k: self._update_info[k] for k in ("current", "latest", "newer", "notes", "date", "size")}
+        return {k: self._update_info[k] for k in ("current", "latest", "newer", "notes", "date", "size",
+                                                  "headline", "highlights", "footer", "link")}
+
+    def open_update_notes(self) -> dict:
+        """在浏览器里打开这次更新的完整说明（发布页）。只打开清单里给的 https 地址。"""
+        link = (self._update_info or {}).get("link", "")
+        if not link.startswith("https://"):
+            return {"error": "没有完整说明的链接"}
+        import webbrowser
+        webbrowser.open(link)
+        return {"ok": True}
 
     def start_update(self) -> dict:
         """后台下载新版，页面用 update_progress 跟进。"""

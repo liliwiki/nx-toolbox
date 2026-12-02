@@ -2,6 +2,7 @@
 
     .venv\\Scripts\\python build.py              完整打包
     .venv\\Scripts\\python build.py --no-build   只重新自测已有的 dist
+    .venv\\Scripts\\python build.py --manifest   只按 release-notes.txt 重写 version.json，安装包不动
 
 产物：
     dist/NXToolbox/                  程序文件夹（开发时直接运行它）
@@ -20,6 +21,8 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+
+from nxhost.update import parse_notes
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist" / "NXToolbox"
@@ -107,8 +110,9 @@ def write_manifest(setup: Path) -> None:
         # 1.0 只认纯数字的版本号，所以最外层不带 preview 后缀
         "version": VERSION.split("-")[0], "download_url": DOWNLOAD_URL,
         "changelog": f"{VERSION}\n\n{notes}", "release_date": today,
+        # notes 是整段文字，旧版原样显示；新版用拆好的要点（headline、highlights、footer、link）
         "v2": {"version": VERSION, "channel": APP.get("channel", "stable"), "date": today, "notes": notes,
-               "url": DOWNLOAD_URL, "sha256": hashlib.sha256(setup.read_bytes()).hexdigest(),
+               **parse_notes(notes), "url": DOWNLOAD_URL, "sha256": hashlib.sha256(setup.read_bytes()).hexdigest(),
                "size": setup.stat().st_size},
     }
     (RELEASE / "version.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -130,6 +134,10 @@ def selftest(*args: str) -> dict:
 
 
 def main() -> None:
+    if "--manifest" in sys.argv:
+        write_manifest(RELEASE / SETUP_NAME)
+        print(f"已重写 release/version.json（{VERSION}）")
+        return
     if "--no-build" not in sys.argv:
         build_app()
         write_manifest(build_setup(build_payload()))

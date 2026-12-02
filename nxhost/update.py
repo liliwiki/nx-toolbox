@@ -24,6 +24,7 @@ UPDATE_DIR = shared.DATA_DIR / "update"
 INSTALLER_NAME = "NXToolbox-update.exe"
 USER_AGENT = "NXToolbox/2"
 DOWNLOAD_BLOCK = 256 * 1024
+NOTES_LINK = "完整说明："
 
 
 class UpdateError(Exception):
@@ -34,15 +35,46 @@ def manifest_url() -> str:
     return os.environ.get(MANIFEST_ENV) or MANIFEST_URL
 
 
+def parse_notes(text: str) -> dict:
+    """把更新说明拆开，给更新窗口一条条显示。格式见 release-notes.txt：
+
+    第一行是这一版的一句话介绍（"2.0 预览版 2：" 后面的部分）；"- 标题：说明" 是一条要点；
+    "完整说明：网址" 是发布页链接，只认 https；其余的行是放在最后的提示。
+    旧版本的工具箱只会把整段文字原样显示，所以这个格式本身也要读得通。
+    """
+    headline, highlights, footer, link = "", [], [], ""
+    for line in (raw.strip() for raw in text.strip().splitlines()):
+        if not line:
+            continue
+        if line.startswith("- "):
+            title, sep, desc = line[2:].partition("：")
+            highlights.append({"title": title.strip(), "text": desc.strip()} if sep else {"title": "", "text": title.strip()})
+        elif line.startswith(NOTES_LINK):
+            link = line[len(NOTES_LINK):].strip()
+        elif not headline and not highlights:
+            name, _, intro = line.partition("：")
+            headline = intro.strip() or name.strip()
+        else:
+            footer.append(line)
+    return {"headline": headline, "highlights": highlights, "footer": "\n".join(footer),
+            "link": link if link.startswith("https://") else ""}
+
+
 def check(current: str, timeout: float = 10) -> dict:
-    """返回 {"current", "latest", "newer", "notes", "date", "url", "sha256", "size"}。"""
+    """返回 {"current", "latest", "newer", "notes", "date", "url", "sha256", "size",
+    "headline", "highlights", "footer", "link"}。清单里没有拆好的要点（旧清单）就从 notes 里拆。"""
     req = urllib.request.Request(manifest_url(), headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         manifest = json.loads(resp.read().decode("utf-8-sig"))[MANIFEST_SECTION]
-    latest = manifest["version"]
+    latest, notes = manifest["version"], manifest.get("notes", "")
+    parsed = parse_notes(notes)
+    if manifest.get("highlights"):
+        parsed.update({k: manifest.get(k, parsed[k]) for k in ("headline", "highlights", "footer")})
+    link = manifest.get("link") or parsed["link"]
     return {"current": current, "latest": latest, "newer": version.newer(latest, current),
-            "notes": manifest.get("notes", ""), "date": manifest.get("date", ""),
-            "url": manifest["url"], "sha256": manifest["sha256"].lower(), "size": int(manifest.get("size", 0))}
+            "notes": notes, "date": manifest.get("date", ""),
+            "url": manifest["url"], "sha256": manifest["sha256"].lower(), "size": int(manifest.get("size", 0)),
+            **parsed, "link": link if str(link).startswith("https://") else ""}
 
 
 def download(info: dict, progress) -> Path:
