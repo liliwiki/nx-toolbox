@@ -201,6 +201,7 @@ def run():
     print(f"\n{'全部符合' if not bad else f'{bad} 项不符合'}")
     snaps = api.snapshots()
     print(f"快照：{len(snaps['items'])} 个，{snaps['items'][0]['files'] if snaps['items'] else 0} 个文件")
+    api._shutdown()                # 像关窗口一样收尾，工作文件夹才删得掉
     return bad
 
 
