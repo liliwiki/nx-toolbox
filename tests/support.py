@@ -35,7 +35,11 @@ def load_tool(tool_id: str):
     import host
     from nxsdk.api import Context
     tool = next(t for t in host.read_tools() if t["id"] == tool_id)
-    return host.load_tool_api(tool, Context(base=host.BASE, frozen=False, process_t0=time.perf_counter(), tool=tool))
+    api = host.load_tool_api(tool, Context(base=host.BASE, frozen=False, process_t0=time.perf_counter(), tool=tool))
+    # 像关窗口一样收尾（换包会在这时关掉并删除下载缓存里的 using.lock）。
+    # atexit 后登记的先执行，所以它在删临时数据目录之前跑；不收尾的话这个文件还开着，目录删不掉。
+    atexit.register(api._shutdown)
+    return api
 
 
 def write(root: Path, rel: str, data: bytes | str = b"x") -> Path:
