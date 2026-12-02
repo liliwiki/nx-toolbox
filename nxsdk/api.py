@@ -211,6 +211,18 @@ class Cancelled(Exception):
     """用户停止了任务。任务代码在 Job.check() 里收到它，不用自己处理。"""
 
 
+ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+
+
+def keep_awake(on: bool) -> None:
+    """不让电脑在这个线程干活的时候睡眠（屏幕照常可以关）。换卡、换包一跑就是很久，睡眠会让读卡器断电。
+    只对调用它的线程有效，干完要再调一次 keep_awake(False)。"""
+    try:
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
+    except (AttributeError, OSError):
+        pass
+
+
 class Job:
     def __init__(self, title: str, steps: list[str]) -> None:
         self._lock = threading.Lock()
@@ -225,6 +237,7 @@ class Job:
         return self
 
     def _run(self, work) -> None:
+        keep_awake(True)                       # 任务进行时电脑不睡眠，结束后恢复
         try:
             result = work(self)
             self._close_step()
@@ -235,6 +248,7 @@ class Job:
             # 原始报错写进日志，页面上显示看得懂的话
             self._update(error=report(exc, f"任务失败：{self._state['title']}"))
         finally:
+            keep_awake(False)
             self._update(running=False)
 
     def _update(self, **changes) -> None:
