@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Swap: wording follows what is actually happening — installing onto a card without Atmosphère, updating, reinstalling the same version, or cleaning only. "Remove" and snapshot wording only appear when something will be removed or overwritten.
 - Swap: deleting a local firmware or a single snapshot asks for confirmation, like deleting all snapshots already did.
 - Error messages are written for users: network, server, and file errors (connection refused, timeout, 404, card removed, disk full, write-protected card, damaged archive, and so on) say what went wrong and what to do, instead of showing the raw system error. The raw error and its traceback go to `%LOCALAPPDATA%\NXToolbox\v2\logs\error.log`.
+- The update window lists the new version's highlights, each with a title and one line, plus a button that opens the full release notes in the browser, instead of one block of text. Earlier versions show the plain notes, which are shorter now.
 - Windows fit the screen: a window that would not fit the work area (low resolution or high display scaling) opens smaller, centered on the screen under the mouse. In a narrow window the sidebar shrinks to icons and content wraps to the window's width.
 - Swap: the backend is reorganized by job — card, package source (listing, download cache, extraction), plan, and execution — and the page is split into a few files. A page can reference stylesheets and scripts in its own folder; the host inlines them.
 
