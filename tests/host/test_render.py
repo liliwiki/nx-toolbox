@@ -11,13 +11,17 @@ import host  # noqa: E402
 
 
 class RenderTest(unittest.TestCase):
-    def test_swap_page_is_one_piece(self):
-        html = host.render_page(host.TOOLS_DIR / "swap" / "index.html")
-        self.assertNotIn("<script src=", html)
-        self.assertNotIn('<link rel="stylesheet"', html)
-        self.assertNotIn("/*BASE_", html)
-        for name in ("function paintHero", "function paintGroups", "VIEW.fw", ".grp-h{"):
-            self.assertIn(name, html)
+    def test_tool_pages_are_one_piece(self):
+        expected = {"swap": ("function paintHero", "function paintGroups", "VIEW.fw", ".grp-h{"),
+                    "partition": ("VIEW.move", "VIEW.resize", "function viewRun", "VIEW.settings", ".stor{")}
+        for tool, names in expected.items():
+            with self.subTest(tool=tool):
+                html = host.render_page(host.TOOLS_DIR / tool / "index.html")
+                self.assertNotIn("<script src=", html)
+                self.assertNotIn('<link rel="stylesheet"', html)
+                self.assertNotIn("/*BASE_", html)
+                for name in names:
+                    self.assertIn(name, html)
 
     def test_only_files_inside_the_page_folder(self):
         folder = support.temp_dir(self, "nxrender_")

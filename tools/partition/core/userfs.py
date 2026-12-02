@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.xts import UNIT, Xts
-from nxhost.jobs import Cancelled  # noqa: F401  （job.check 会抛出它，这里不拦）
+from nxsdk.api import Cancelled  # noqa: F401  （job.check 会抛出它，这里不拦）
 
 SECTOR = 512
 KEY_FILE = "switch/prod.keys"

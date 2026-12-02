@@ -6,9 +6,8 @@ import shutil
 from pathlib import Path
 
 from core import disk, layout, migrate, userfs
-from nxhost import errors, shared
-from nxhost.api import BaseApi
-from nxhost.jobs import Cancelled, Job
+from nxsdk import api
+from nxsdk.api import BaseApi, Cancelled, Job
 
 TOOL_ID = "partition"
 TOOL_NAME = "换卡"
@@ -27,7 +26,7 @@ class Api(BaseApi):
     # ---- 设置 ----
 
     def _settings(self) -> dict:
-        return shared.tool_settings(TOOL_ID, DEFAULTS)
+        return api.tool_settings(TOOL_ID, DEFAULTS)
 
     def options(self) -> dict:
         return self._settings()
@@ -35,11 +34,11 @@ class Api(BaseApi):
     def set_option(self, key: str, value) -> dict:
         if key not in OPTION_KEYS:
             return {"error": f"没有这个设置：{key}"}
-        return shared.update_tool_settings(TOOL_ID, DEFAULTS, {key: bool(value)})
+        return api.update_tool_settings(TOOL_ID, DEFAULTS, {key: bool(value)})
 
     def _stage_dir(self) -> Path:
         chosen = self._settings()["stage_dir"]
-        return Path(chosen) if chosen else shared.DATA_DIR / "card"
+        return Path(chosen) if chosen else api.DATA_DIR / "card"
 
     # ---- 卡 ----
 
@@ -52,7 +51,7 @@ class Api(BaseApi):
         except ERRORS as exc:
             return {"error": str(exc)}
         except OSError as exc:
-            return {"error": f"读不了这张卡：{errors.explain(exc)}"}
+            return {"error": f"读不了这张卡：{api.explain(exc)}"}
         return self._seen[number]
 
     def stage(self) -> dict:
@@ -72,7 +71,7 @@ class Api(BaseApi):
             return {"cancelled": True}
         folder = Path(picked[0])
         folder = folder if folder.name == STAGE_FOLDER else folder / STAGE_FOLDER
-        shared.update_tool_settings(TOOL_ID, DEFAULTS, {"stage_dir": str(folder)})
+        api.update_tool_settings(TOOL_ID, DEFAULTS, {"stage_dir": str(folder)})
         return self.stage()
 
     def discard(self) -> dict:
@@ -116,12 +115,12 @@ class Api(BaseApi):
             try:
                 result = work(job)
             except Cancelled:
-                shared.oplog_add(TOOL_NAME, title, "已停止" + (half_done if job.snapshot()["danger"] else ""), ok=False)
+                api.oplog_add(TOOL_NAME, title, "已停止" + (half_done if job.snapshot()["danger"] else ""), ok=False)
                 raise
             except Exception as exc:
-                shared.oplog_add(TOOL_NAME, title, f"失败：{errors.explain(exc)}", ok=False)
+                api.oplog_add(TOOL_NAME, title, f"失败：{api.explain(exc)}", ok=False)
                 raise
-            shared.oplog_add(TOOL_NAME, title, result.pop("log", ""))
+            api.oplog_add(TOOL_NAME, title, result.pop("log", ""))
             return result
 
         self._seen.clear()

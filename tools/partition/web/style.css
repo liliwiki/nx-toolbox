@@ -1,0 +1,91 @@
+/* 换卡自己的样式（共用的在 ui/base.css） */
+.empty{display:flex;align-items:center;gap:16px;padding:22px}
+.empty .slot{color:var(--faint);animation:breathe 2.6s var(--ease) infinite}
+@keyframes breathe{0%,100%{opacity:.45}50%{opacity:1}}
+/* 容量条：和系统设置里的"储存空间"一个意思，一段颜色是一类内容 */
+.stor{display:flex;gap:2px;height:20px;border-radius:6px;overflow:hidden;background:var(--fill)}
+.stor i{display:block;min-width:4px;flex-basis:0;transition:flex-grow .7s var(--ease)}
+.lg{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.lg span{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.lg i{width:8px;height:8px;border-radius:50%;flex:none}
+/* 颜色和 hekate 分区管理里的一样：文件绿、虚拟系统红、Linux 青、Android 橙。浅色背景下绿和青稍微压深一点 */
+:root{--c-files:#5FBF00;--c-emu:#FF3C28;--c-linux:#00B4D0;--c-android:#FF8000}
+@media (prefers-color-scheme:dark){:root:not([data-scheme="light"]){--c-files:#96FF00;--c-linux:#00DDFF}}
+:root[data-scheme="dark"]{--c-files:#96FF00;--c-linux:#00DDFF}
+.c-files,.c-fat{background:var(--c-files)}.c-emufile{background:var(--c-emu)}
+.c-files.c-free{background:var(--fill-h)}.c-emummc{background:var(--c-emu)}.c-linux{background:var(--c-linux)}.c-android{background:var(--c-android)}
+.box{padding:16px;display:grid;gap:12px}
+.box h3{display:flex;align-items:center;gap:8px}
+.arrowdown{display:grid;place-items:center;color:var(--faint);margin:-6px 0}
+.arrowdown svg{transform:rotate(90deg)}
+.warn{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--orange) 12%,transparent);color:var(--orange);font-size:13px}
+.warn b{font-weight:600}
+/* 步骤 */
+/* 进度：当前这一步 */
+.now-card{padding:22px 22px 18px;display:grid;gap:14px}
+.now-top{display:flex;align-items:flex-end;gap:16px}
+.now-top .eb{font-size:12px;font-weight:600;color:var(--link);margin-bottom:4px}
+.now-top h2{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.pct{margin-left:auto;font-size:40px;font-weight:600;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
+.pct small{font-size:20px;font-weight:500;color:var(--muted);margin-left:1px;letter-spacing:0}
+.bar{height:8px;border-radius:4px;background:var(--fill);overflow:hidden}
+.bar b{display:block;height:100%;border-radius:4px;background:var(--blue);transform-origin:left;transform:scaleX(0);transition:transform .45s var(--ease),background .3s}
+.paused .bar b{background:var(--faint)}
+.meta{display:flex;gap:12px;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:-4px}
+.meta span:last-child{margin-left:auto}
+.cur{display:flex;align-items:center;gap:12px;padding-top:14px;border-top:1px solid var(--hair);min-width:0}
+.cur .gi{color:var(--link)}
+.cur div{min-width:0;flex:1}
+.cur strong{display:block;font-weight:500;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cur span{display:block;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cur span.dir{direction:rtl;text-align:left}
+.cur span bdi{direction:ltr}
+.cur[hidden]{display:none}
+/* 进度：步骤清单，每一步一个进度环 */
+.stl{display:grid}
+.sr{display:flex;align-items:center;gap:12px;padding:11px 16px;border-top:1px solid var(--hair);color:var(--faint);transition:color .3s}
+.sr:first-child{border-top:0}
+.sr .nm{flex:1;min-width:0}
+.sr .nt{font-size:12px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}
+.sr.done{color:var(--text)}
+.sr.now{color:var(--text);font-weight:500}
+.ring{width:22px;height:22px;flex:none}
+.ring .tk{stroke:var(--fill-h)}
+.ring .ar{stroke:var(--blue);stroke-dasharray:59.7;stroke-dashoffset:59.7;transition:stroke-dashoffset .45s var(--ease)}
+.ring .ok{opacity:0;transform:scale(.6);transform-origin:center;transition:opacity .3s,transform .4s var(--ease)}
+.sr.done .ring .ok{opacity:1;transform:none}
+.sr.done .ring .ar,.sr.done .ring .tk{opacity:0}
+.paused .sr.now .ring .ar{stroke:var(--faint)}
+/* 调大小的滑杆 */
+.size{display:grid;gap:8px}
+.size .hd{display:flex;align-items:baseline;gap:8px}
+.size .val{margin-left:auto;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.range{appearance:none;-webkit-appearance:none;width:100%;height:22px;margin:0;background:none;cursor:pointer}
+.range::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--blue) var(--fill-to,0%),var(--fill-h) var(--fill-to,0%))}
+.range::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #00000047,0 0 0 .5px #0000001f;transition:transform .2s var(--ease)}
+.range:active::-webkit-slider-thumb{transform:scale(1.12)}
+.range:disabled{opacity:.45;cursor:default}
+.ends{display:flex;justify-content:space-between;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+/* 分区列表 */
+.pl{display:grid}
+.pr{display:grid;gap:10px;padding:13px 16px;border-top:1px solid var(--hair);transition:opacity .3s}
+.pr:first-child{border-top:0}
+.pr .hd{display:flex;align-items:center;gap:10px}
+.pr .dot{width:10px;height:10px;border-radius:50%;flex:none}
+.pr .tt{flex:1;min-width:0}
+.pr .tt strong{display:block;font-weight:500}
+.pr .tt span{display:block;font-size:12px;color:var(--muted)}
+.pr .v{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pr.gone .tt strong,.pr.gone .v{color:var(--faint)}
+.pr.gone .dot{opacity:.35}
+.pr .v.del{color:var(--red);font-weight:500;font-size:13px}
+.pr .acts{display:flex;gap:4px}
+.pr .btn.txt{height:26px}
+.pr .btn.txt.red{color:var(--red)}
+.pr .sz{display:grid;gap:4px;padding-left:20px}
+.pr .hint{font-size:12px;color:var(--muted);padding-left:20px}
+.chg{display:grid;gap:4px;font-size:13px;margin:0;padding-left:18px}
+.chg li.d{color:var(--red)}
+.busy{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid var(--blue);border-top-color:transparent;animation:spin .8s linear infinite;vertical-align:-2px}
+.pick:disabled{opacity:.5;pointer-events:none}
+.navbar .navback[hidden]{display:none}

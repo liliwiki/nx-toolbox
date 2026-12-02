@@ -1,19 +1,113 @@
 """安装和卸载：复制文件、快捷方式、在系统的"已安装的应用"里登记。
 
 只写当前用户的位置（HKCU、用户自己的桌面和开始菜单），所以不需要管理员权限。
+
+版本号和进程检查也在这里，单文件安装程序（bootstrap.py）只引用这一个文件。
 """
 
 from __future__ import annotations
 
 import ctypes
+import json
 import os
+import re
 import shutil
 import subprocess
+import time
 import winreg
 from ctypes import wintypes
 from pathlib import Path
 
-from nxhost import procs, version
+
+# ======== 版本号：读取、比较（更新和单文件安装程序也用） ========
+
+APP_FILE = "app.json"
+INTERNAL = "_internal"      # 打包后除了 exe 以外的东西都在这个文件夹里
+_RELEASE = 1      # 正式版排在同号的预览版后面：2.0.0-preview.9 < 2.0.0
+
+
+def parse_version(version: str) -> tuple:
+    """"2.0.0-preview.1" → ((2, 0, 0), 0, 1)；"2.0.0" → ((2, 0, 0), 1, 0)。"""
+    core, _, pre = version.strip().partition("-")
+    numbers = tuple(int(x) for x in core.split("."))
+    if not pre:
+        return numbers, _RELEASE, 0
+    serial = re.search(r"(\d+)$", pre)
+    return numbers, 0, int(serial.group(1)) if serial else 0
+
+
+def newer(candidate: str, current: str) -> bool:
+    try:
+        return parse_version(candidate) > parse_version(current)
+    except ValueError:
+        return False
+
+
+def read_version(folder: Path) -> dict:
+    """读程序文件夹里的 app.json；没有或读不了就当作没安装。
+
+    安装好的程序放在 _internal 里；源码目录和早期的预览版直接放在文件夹里。
+    """
+    for path in (Path(folder, INTERNAL, APP_FILE), Path(folder, APP_FILE)):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return {}
+
+
+# ======== 正在运行的工具箱进程：更新和安装时判断旧程序关掉了没有 ========
+
+EXE_NAME = "NXToolbox.exe"
+TH32CS_SNAPPROCESS = 0x2
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+class _Entry(ctypes.Structure):
+    _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_void_p), ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+
+
+def running_from(folder: Path) -> list[int]:
+    """正在从这个文件夹运行的工具箱进程（启动器和各个工具窗口），不含自己。"""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    snapshot = wintypes.HANDLE(kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0))
+    entry = _Entry()
+    entry.dwSize = ctypes.sizeof(_Entry)
+    wanted = os.path.normcase(str(Path(folder, EXE_NAME)))
+    found = []
+    more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+    while more:
+        pid = entry.th32ProcessID
+        if entry.szExeFile.lower() == EXE_NAME.lower() and pid != os.getpid():
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if handle:
+                buffer = ctypes.create_unicode_buffer(1024)
+                size = wintypes.DWORD(1024)
+                if kernel32.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, buffer, ctypes.byref(size)):
+                    if os.path.normcase(buffer.value) == wanted:
+                        found.append(pid)
+                kernel32.CloseHandle(wintypes.HANDLE(handle))
+        more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    kernel32.CloseHandle(snapshot)
+    return found
+
+
+def wait_until_closed(folder: Path, seconds: float) -> bool:
+    """等这个文件夹里的工具箱全部退出。到时间还没退完返回 False。"""
+    deadline = time.monotonic() + seconds
+    while running_from(folder):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.3)
+    return True
+
+
+# ======== 安装和卸载 ========
 
 APP_NAME = "NS 工具箱"
 PUBLISHER = "LiliWiki"
@@ -48,9 +142,9 @@ def installed() -> dict | None:
             flags = {name: bool(_value(key, name, 1)) for name in ("DesktopShortcut", "StartMenuShortcut")}
     except OSError:
         return None
-    if not (folder / procs.EXE_NAME).is_file():
+    if not (folder / EXE_NAME).is_file():
         return None
-    return {"dir": str(folder), "version": version.read(folder).get("version", ""),
+    return {"dir": str(folder), "version": read_version(folder).get("version", ""),
             "desktop": flags["DesktopShortcut"], "startmenu": flags["StartMenuShortcut"]}
 
 
@@ -85,7 +179,7 @@ def _create_shortcut(link: Path, target: Path) -> None:
 
 def check_target(target: Path) -> str | None:
     """返回不能装到这里的原因；可以就返回 None。"""
-    if target.exists() and any(target.iterdir()) and not version.read(target):
+    if target.exists() and any(target.iterdir()) and not read_version(target):
         return "这个文件夹里已经有别的东西了，请换一个位置"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -117,7 +211,7 @@ def copy_files(source: Path, target: Path, progress) -> None:
 
 def register(target: Path, desktop: bool, startmenu: bool) -> None:
     """建快捷方式，并登记到"已安装的应用"，这样可以从系统设置里卸载。"""
-    exe = target / procs.EXE_NAME
+    exe = target / EXE_NAME
     for name, link in shortcut_paths().items():
         if {"desktop": desktop, "startmenu": startmenu}[name]:
             _create_shortcut(link, exe)
@@ -125,7 +219,7 @@ def register(target: Path, desktop: bool, startmenu: bool) -> None:
             link.unlink(missing_ok=True)
     size_kb = sum(p.stat().st_size for p in target.rglob("*") if p.is_file()) // 1024
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_KEY) as key:
-        for name, value in (("DisplayName", APP_NAME), ("DisplayVersion", version.read(target).get("version", "")),
+        for name, value in (("DisplayName", APP_NAME), ("DisplayVersion", read_version(target).get("version", "")),
                             ("Publisher", PUBLISHER), ("InstallLocation", str(target)), ("DisplayIcon", str(exe)),
                             ("UninstallString", f'"{exe}" uninstall')):
             winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
@@ -135,7 +229,7 @@ def register(target: Path, desktop: bool, startmenu: bool) -> None:
 
 
 def install(source: Path, target: Path, desktop: bool, startmenu: bool, progress) -> None:
-    if not procs.wait_until_closed(target, WAIT_SECONDS):
+    if not wait_until_closed(target, WAIT_SECONDS):
         raise OSError("NS 工具箱还有窗口开着，请先全部关掉")
     copy_files(source, target, progress)
     register(target, desktop, startmenu)

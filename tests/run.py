@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GROUPS = ("nxhost", "swap", "partition")
+GROUPS = ("host", "sdk", "swap", "partition")
 
 
 def main() -> int:

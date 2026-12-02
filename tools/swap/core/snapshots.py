@@ -8,9 +8,9 @@ import shutil
 import time
 from pathlib import Path
 
-from nxhost import shared
+from nxsdk import api
 
-SNAPSHOT_DIR = shared.DATA_DIR / "snapshots"
+SNAPSHOT_DIR = api.DATA_DIR / "snapshots"
 INDEX_FILE = SNAPSHOT_DIR / "index.json"
 MAX_SNAPSHOTS = 10
 

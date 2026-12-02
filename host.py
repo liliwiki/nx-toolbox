@@ -33,12 +33,12 @@ BASE = Path(getattr(sys, "_MEIPASS", SOURCE_DIR))                 # 界面、工
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from nxhost import errors, install, procs, shared, update, version
-from nxhost.api import BaseApi, Context
+from nxhost import install, update, window
 from nxhost.detect import PROGRAMS, detect
-from nxhost.screen import place as place_window
+from nxsdk import api as sdk
+from nxsdk.api import BaseApi, Context
 
-VERSION = version.read(BASE).get("version", "0.0.0")
+VERSION = install.read_version(BASE).get("version", "0.0.0")
 TOOLS_DIR = BASE / "tools"
 SW_SHOWNORMAL = 1
 ERROR_ACCESS_DENIED = 5
@@ -118,7 +118,7 @@ class LauncherApi(BaseApi):
         try:
             self._update_info = update.check(VERSION)
         except Exception as exc:
-            return {"error": f"检查不了更新：{errors.report(exc, '检查更新')}"}
+            return {"error": f"检查不了更新：{sdk.report(exc, '检查更新')}"}
         return {k: self._update_info[k] for k in ("current", "latest", "newer", "notes", "date", "size",
                                                   "headline", "highlights", "footer", "link")}
 
@@ -150,7 +150,7 @@ class LauncherApi(BaseApi):
                 self._installer = update.download(info, progress)
                 self._update.update(state="ready", frac=1.0)
             except Exception as exc:
-                self._update.update(state="error", error=errors.report(exc, "下载新版"))
+                self._update.update(state="error", error=sdk.report(exc, "下载新版"))
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
@@ -162,7 +162,7 @@ class LauncherApi(BaseApi):
         """关掉自己，让新版来替换文件。别的工具窗口还开着就先不动。"""
         if self._update["state"] != "ready" or self._installer is None:
             return {"error": "更新还没有准备好"}
-        if procs.running_from(HOME):
+        if install.running_from(HOME):
             return {"error": "还有工具窗口开着。请先把它们关掉，再点一次。"}
         update.launch_installer(self._installer, HOME)
         if self._window is not None:
@@ -172,16 +172,16 @@ class LauncherApi(BaseApi):
     # ---- 首页 ----
 
     def home(self) -> dict:
-        hidden = set(shared.load_settings().get("hidden_tools", []))
+        hidden = set(sdk.load_settings().get("hidden_tools", []))
         return {"version": VERSION, "tools": [{**t, "hidden": t["id"] in hidden} for t in read_tools()],
-                "logs": len(shared.oplog_list())}
+                "logs": len(sdk.oplog_list())}
 
     def launch(self, tool_id: str) -> dict:
         tool = next((t for t in read_tools() if t["id"] == tool_id), None)
         if tool is None or not tool["ready"]:
             return {"ok": False, "error": "这个工具还没有做好"}
         cmd = host_cmd("run", tool_id, "--t0", repr(time.time()))
-        if tool.get("admin") and not shared.is_admin():
+        if tool.get("admin") and not sdk.is_admin():
             # 只给这一个工具提权，启动器自己保持普通权限
             code = ctypes.windll.shell32.ShellExecuteW(
                 None, "runas", cmd[0], subprocess.list2cmdline(cmd[1:]), str(HOME), SW_SHOWNORMAL)
@@ -193,12 +193,12 @@ class LauncherApi(BaseApi):
         return {"ok": True, "elevated": False}
 
     def is_ready(self, tool_id: str, since: float) -> bool:
-        return shared.ready_since(tool_id, since)
+        return sdk.ready_since(tool_id, since)
 
     def set_tool_hidden(self, tool_id: str, hidden: bool) -> dict:
-        current = set(shared.load_settings().get("hidden_tools", []))
+        current = set(sdk.load_settings().get("hidden_tools", []))
         current.add(tool_id) if hidden else current.discard(tool_id)
-        shared.save_setting("hidden_tools", sorted(current))
+        sdk.save_setting("hidden_tools", sorted(current))
         return self.home()
 
     def programs(self) -> list[dict]:
@@ -219,16 +219,16 @@ class LauncherApi(BaseApi):
         items = []
         for tool in (t for t in read_tools() if t["ready"]):
             for entry in tool.get("storage", []):
-                moved = shared.load_settings().get(tool["id"], {}).get(entry.get("setting", ""))    # 用户改过位置的话以设置为准
-                folder = Path(moved) if moved else shared.LEGACY_DIR / entry["path"]
+                moved = sdk.load_settings().get(tool["id"], {}).get(entry.get("setting", ""))    # 用户改过位置的话以设置为准
+                folder = Path(moved) if moved else sdk.LEGACY_DIR / entry["path"]
                 items.append({"tool": tool["name"], "name": entry["name"], "where": entry.get("where", ""), "mb": _folder_mb(folder)})
-        return {"items": items, "data_dir": str(shared.DATA_DIR)}
+        return {"items": items, "data_dir": str(sdk.DATA_DIR)}
 
     def logs(self) -> list[dict]:
-        return shared.oplog_list()
+        return sdk.oplog_list()
 
     def clear_logs(self) -> list[dict]:
-        shared.oplog_clear()
+        sdk.oplog_clear()
         return []
 
 
@@ -274,7 +274,7 @@ class SetupApi(BaseApi):
                                 lambda frac: self._state.update(frac=frac))
                 self._state.update(state="done", frac=1.0)
             except Exception as exc:
-                self._state.update(state="error", error=errors.report(exc, "安装"))
+                self._state.update(state="error", error=sdk.report(exc, "安装"))
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
@@ -284,7 +284,7 @@ class SetupApi(BaseApi):
 
     def finish(self, launch: bool) -> dict:
         if launch and self._target is not None:
-            subprocess.Popen([str(self._target / procs.EXE_NAME)], cwd=self._target)
+            subprocess.Popen([str(self._target / install.EXE_NAME)], cwd=self._target)
         if self._window is not None:
             threading.Timer(0.2, self._window.destroy).start()
         return {"ok": True}
@@ -298,19 +298,19 @@ class UninstallApi(BaseApi):
         self._manage = manage
 
     def info(self) -> dict:
-        return {"version": VERSION, "dir": str(HOME), "data_dir": str(shared.LEGACY_DIR), "icon": _icon_uri(),
+        return {"version": VERSION, "dir": str(HOME), "data_dir": str(sdk.LEGACY_DIR), "icon": _icon_uri(),
                 "manage": self._manage}
 
     def open(self) -> dict:
-        subprocess.Popen([str(HOME / procs.EXE_NAME)], cwd=HOME)
+        subprocess.Popen([str(HOME / install.EXE_NAME)], cwd=HOME)
         return self.finish()
 
     def start(self, remove_data: bool) -> dict:
-        if procs.running_from(HOME):
+        if install.running_from(HOME):
             return {"error": "NS 工具箱还有窗口开着，请先全部关掉"}
         install.unregister()
         if remove_data:
-            shutil.rmtree(shared.LEGACY_DIR, ignore_errors=True)
+            shutil.rmtree(sdk.LEGACY_DIR, ignore_errors=True)
         install.remove_folder_after_exit(HOME)
         return {"ok": True}
 
@@ -339,7 +339,7 @@ def main() -> None:
     parser.add_argument("--source", help="setup：新版文件所在的文件夹")
     parser.add_argument("--manage", action="store_true", help="uninstall：从安装程序进来的，多给一个打开按钮")
     args = parser.parse_args()
-    errors.setup_log()
+    sdk.setup_log()
 
     ctx = Context(base=BASE, frozen=FROZEN, process_t0=T0, click_t0=args.t0, selftest=args.selftest)
     screen = args.cmd if args.cmd in ("setup", "uninstall") else args.tool if args.tool in ("setup", "uninstall") else None
@@ -369,17 +369,17 @@ def main() -> None:
         serve(api, render_page(page), args.port)
         return
 
-    from nxhost import webview2
-    if not webview2.ensure(BASE):                       # 没有它界面就是一片白，先引导装上
+    if not window.ensure_webview2():                    # 没有它界面就是一片白，先引导装上
         sys.exit(1)
+    ctx.webview2 = window.webview2_version()
     import webview
 
-    dark = shared.load_settings().get("theme") == "dark"
+    dark = sdk.load_settings().get("theme") == "dark"
     # 屏幕小或缩放大时缩小窗口，放在鼠标所在的屏幕中间
-    window = webview.create_window(
-        title, html=render_page(page), js_api=api, **place_window(size, (min(MIN_WIDTH, size[0]), MIN_HEIGHT)),
+    view = webview.create_window(
+        title, html=render_page(page), js_api=api, **window.place(size, (min(MIN_WIDTH, size[0]), MIN_HEIGHT)),
         background_color="#000000" if dark else "#f5f5f7")
-    api._window = window
+    api._window = view
     try:
         webview.start(gui="edgechromium")
     finally:

@@ -498,7 +498,7 @@ class ComputerDriveTest(unittest.TestCase):
     """电脑硬盘和系统文件夹直接拒绝。"""
 
     def test_system_drive(self):
-        from nxhost import cards
+        from nxsdk import cards
         letter = cards.system_letter()
         self.assertIn("error", api.plan(letter))
         self.assertIn("error", api.start(letter))
@@ -520,7 +520,7 @@ class ComputerDriveTest(unittest.TestCase):
         self.assertIn("error", api.card(str(Path(tempfile.gettempdir()) / "does-not-exist-nxswap")))
 
     def test_detect_never_lists_computer_drives(self):
-        from nxhost import cards
+        from nxsdk import cards
         os.environ.pop(card.FAKE_SD_ENV, None)
         found = [c["path"] for c in api.cards()]
         self.assertNotIn(cards.system_letter(), found)

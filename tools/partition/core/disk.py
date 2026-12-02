@@ -1,6 +1,6 @@
 """换卡用到的整块磁盘：按扇区读写、写之前把上面的卷锁住、写完让 Windows 重新认分区。
 
-认卡、列卷在共用的 nxhost.cards 里。读写整块磁盘需要管理员权限；只是列出磁盘不需要。
+认卡、列卷在共用的 nxsdk.cards 里。读写整块磁盘需要管理员权限；只是列出磁盘不需要。
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ import time
 from contextlib import contextmanager
 
 from core.clone import FileDevice
-from nxhost import cards
-from nxhost.cards import BUS_VIRTUAL, disk_path, volume_serial, volumes  # noqa: F401  （换卡的其他代码和测试从这里取）
+from nxsdk import cards
+from nxsdk.cards import BUS_VIRTUAL, disk_path, volume_serial, volumes  # noqa: F401  （换卡的其他代码和测试从这里取）
 
 VOLUME_WAIT_SECONDS = 30
 _IOCTL_DISK_UPDATE_PROPERTIES = 0x70140

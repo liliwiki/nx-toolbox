@@ -18,7 +18,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from nxhost import install, procs, version
+from nxhost import install
 
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 PAYLOAD = "payload.zip"
@@ -27,10 +27,10 @@ MB_ICONERROR = 0x10
 
 def is_current(target: Path) -> bool:
     """装好的这一份是不是和自带的一样新（同版本号、同一次打包）。"""
-    installed, bundled = version.read(target), version.read(BUNDLE_DIR)
-    if not installed.get("version") or not (target / procs.EXE_NAME).is_file():
+    installed, bundled = install.read_version(target), install.read_version(BUNDLE_DIR)
+    if not installed.get("version") or not (target / install.EXE_NAME).is_file():
         return False
-    if version.newer(bundled.get("version", "0"), installed["version"]):
+    if install.newer(bundled.get("version", "0"), installed["version"]):
         return False
     return not (bundled.get("version") == installed["version"] and bundled.get("build") != installed.get("build"))
 
@@ -53,8 +53,8 @@ def silent_update(target: Path, passthrough: list[str]) -> None:
             None, f"更新没有完成：{exc}\n\n原来的版本没有被改动，可以照常使用。", install.APP_NAME, MB_ICONERROR)
     finally:
         shutil.rmtree(source, ignore_errors=True)
-    if (target / procs.EXE_NAME).is_file():
-        subprocess.Popen([str(target / procs.EXE_NAME), *passthrough], cwd=target)
+    if (target / install.EXE_NAME).is_file():
+        subprocess.Popen([str(target / install.EXE_NAME), *passthrough], cwd=target)
 
 
 def main() -> None:
@@ -69,12 +69,12 @@ def main() -> None:
     existing = install.installed()
     target = Path(existing["dir"]) if existing else install.default_dir()
     if is_current(target):
-        subprocess.Popen([str(target / procs.EXE_NAME), "uninstall", "--manage"], cwd=target)
+        subprocess.Popen([str(target / install.EXE_NAME), "uninstall", "--manage"], cwd=target)
         return
     # 用解压出来的新程序自己来显示安装界面，装完它会把自己复制到安装位置
     source = unpack()
     try:
-        subprocess.run([str(source / procs.EXE_NAME), "setup", "--source", str(source)], cwd=source)
+        subprocess.run([str(source / install.EXE_NAME), "setup", "--source", str(source)], cwd=source)
     finally:
         shutil.rmtree(source, ignore_errors=True)
 

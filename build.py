@@ -40,7 +40,7 @@ APP = json.loads((ROOT / "app.json").read_text(encoding="utf-8"))
 VERSION = APP["version"]
 SETUP_NAME = f"NXToolbox-{VERSION}.exe"
 
-# PyInstaller 只带宿主用到的标准库。工具是之后才加载的，所以要把整个标准库带上。
+# PyInstaller 只带宿主用到的标准库。工具是之后才加载的，所以要把整个标准库和整个 nxsdk 带上。
 STDLIB_SKIP = {"tkinter", "idlelib", "test", "lib2to3", "turtle", "turtledemo", "ensurepip", "venv", "distutils",
                "pydoc_data", "antigravity", "this"}
 
@@ -75,7 +75,7 @@ def build_app() -> None:
     stdlib = [arg for name in names for arg in ("--hidden-import", name, "--collect-submodules", name)]
     pyinstaller("--onedir", "--name", "NXToolbox", "--icon", str(ICON), "--distpath", str(ROOT / "dist"),
                 "--version-file", str(version_file("NXToolbox", "NS 工具箱")),
-                "--exclude-module", "tkinter", "--collect-submodules", "nxhost", *stdlib, str(ROOT / "host.py"))
+                "--exclude-module", "tkinter", "--collect-submodules", "nxhost", "--collect-submodules", "nxsdk", *stdlib, str(ROOT / "host.py"))
     for name in BUNDLED:
         shutil.copytree(ROOT / name, INTERNAL / name, ignore=shutil.ignore_patterns("__pycache__"))
     # 同一个版本号可能重新打包，留一个打包时间让安装程序分得出来
@@ -145,7 +145,7 @@ def main() -> None:
     print(f"程序文件夹 {folder_mb(DIST):.1f} MB")
     for path in sorted(RELEASE.glob("*")):
         print(f"  release/{path.name}  {path.stat().st_size / 1048576:.1f} MB" if path.suffix == ".exe" else f"  release/{path.name}")
-    for label, args in (("启动器", ()), ("换包", ("run", "swap"))):
+    for label, args in (("启动器", ()), ("换包", ("run", "swap")), ("换卡", ("run", "partition"))):
         runs = [selftest(*args) for _ in range(RUNS)]
         print(f"{label}：进程启动到页面就绪 {[r.get('since_process_ms', r.get('error')) for r in runs]} 毫秒")
 

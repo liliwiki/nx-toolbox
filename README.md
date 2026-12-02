@@ -51,13 +51,19 @@ Do not post console keys, certificates, saves, or device identifiers in public i
 host.py            Host: one program that starts as the launcher or as a tool
 bootstrap.py       Single-file installer
 setup/             Install and uninstall screens
-nxhost/            Shared by the launcher and tools (settings, log, update, program detection)
+nxhost/            The toolbox's own parts: install, update, window, program detection
+nxsdk/             What tools may use: page API base, background jobs, errors and log, settings, card detection
 launcher/          Launcher page
-ui/                Shared styles and scripts
-tools/swap/        Package swap tool: main.py is the page API, core/ is the backend (modules described in
-                   core/__init__.py), index.html and web/ are the page (the host inlines web/ files when opening it)
+ui/                Shared styles and page shell
+tools/swap/        Package swap tool
+tools/partition/   Card migration and repartition tool
 build.py           Build and self-test
+tests/             Tests: .venv\Scripts\python tests\run.py
 ```
+
+Every tool has the same layout: `tool.json` (description), `main.py` (page API), `core/` (backend), `index.html` and `web/` (the page; the host inlines `web/` files when opening it).
+
+Layers: the toolbox (`host.py`, `nxhost/`) and the tools both use `nxsdk/`. Tools import only `nxsdk` and their own `core`, never `nxhost` or another tool; `nxsdk` imports neither; the toolbox never imports tool code. `tests/host/test_structure.py` enforces this.
 
 Each tool is a folder with a `tool.json`. The launcher reads only that description and starts the tool as a separate process; tools that need administrator rights are elevated on their own at launch.
 

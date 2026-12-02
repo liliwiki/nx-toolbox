@@ -1,4 +1,4 @@
-"""换卡：认卡改用共用的 nxhost.cards 之后，换卡这边的接口和读写部分还在、还对。
+"""换卡：认卡改用共用的 nxsdk.cards 之后，换卡这边的接口和读写部分还在、还对。
 
 真正读写磁盘的测试要管理员身份和虚拟磁盘，不在这里跑。
 """
@@ -13,7 +13,7 @@ import support  # noqa: E402
 
 api = support.load_tool("partition")
 from core import clone, disk, fat32, layout  # noqa: E402  （要在加载工具之后，core 才是换卡的）
-from nxhost import cards  # noqa: E402
+from nxsdk import cards  # noqa: E402
 
 MB = 0x800
 

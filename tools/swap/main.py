@@ -10,9 +10,8 @@ import os
 import time
 
 from core import card, firmware, patches, plan, rules, run, snapshots, source
-from nxhost import errors, shared
-from nxhost.api import BaseApi
-from nxhost.jobs import Cancelled, Job
+from nxsdk import api
+from nxsdk.api import BaseApi, Cancelled, Job
 
 TOOL_ID = "swap"
 TOOL_NAME = "换包"
@@ -46,13 +45,13 @@ class Api(BaseApi):
     # ---- 设置 ----
 
     def _settings(self) -> dict:
-        settings = shared.tool_settings(TOOL_ID, DEFAULTS)
+        settings = api.tool_settings(TOOL_ID, DEFAULTS)
         if settings["url"] in OLD_DEFAULT_URLS:
             settings["url"] = DEFAULT_URL
         return settings
 
     def _save(self, **patch) -> dict:
-        return shared.update_tool_settings(TOOL_ID, DEFAULTS, patch)
+        return api.update_tool_settings(TOOL_ID, DEFAULTS, patch)
 
     @staticmethod
     def _public(settings: dict) -> dict:
@@ -98,7 +97,7 @@ class Api(BaseApi):
         try:
             return {"stamp": card.stamp(path)} if os.path.isdir(path) else {"error": "这个位置不存在"}
         except OSError as exc:
-            return {"error": errors.explain(exc)}
+            return {"error": api.explain(exc)}
 
     def eject(self, path: str) -> dict:
         ok, message = card.eject(path)
@@ -143,7 +142,7 @@ class Api(BaseApi):
                 self._listing = None
             self._learn_patches()
         except Exception as exc:
-            self._source_error = f"读不到整合包的内容。{errors.report(exc, '读整合包清单')}"
+            self._source_error = f"读不到整合包的内容。{api.report(exc, '读整合包清单')}"
         return self.source()
 
     # ---- 计划与规则 ----
@@ -220,12 +219,12 @@ class Api(BaseApi):
             try:
                 result = work(job)
             except Cancelled:
-                shared.oplog_add(TOOL_NAME, title, "已停止" + ("，可从快照恢复" if job.snapshot()["danger"] else ""), ok=False)
+                api.oplog_add(TOOL_NAME, title, "已停止" + ("，可从快照恢复" if job.snapshot()["danger"] else ""), ok=False)
                 raise
             except Exception as exc:
-                shared.oplog_add(TOOL_NAME, title, f"失败：{errors.explain(exc)}", ok=False)
+                api.oplog_add(TOOL_NAME, title, f"失败：{api.explain(exc)}", ok=False)
                 raise
-            shared.oplog_add(TOOL_NAME, title, result.pop("log", card_path))
+            api.oplog_add(TOOL_NAME, title, result.pop("log", card_path))
             return result
 
         self._job = Job(title, steps).start(logged)
@@ -291,7 +290,7 @@ class Api(BaseApi):
             for item in result["online"]:
                 item["downloaded"] = firmware.downloaded(item)
         except Exception as exc:
-            result["online_error"] = f"拿不到在线固件列表。{errors.report(exc, '读在线固件列表')}"
+            result["online_error"] = f"拿不到在线固件列表。{api.report(exc, '读在线固件列表')}"
         return result
 
     def firmware_add(self, path: str | None = None) -> dict:
@@ -306,7 +305,7 @@ class Api(BaseApi):
         try:
             firmware.delete_local(path)
         except OSError as exc:
-            return {"error": errors.explain(exc)}
+            return {"error": api.explain(exc)}
         return {"ok": True}
 
     def firmware_install(self, card_path: str, item: dict) -> dict:

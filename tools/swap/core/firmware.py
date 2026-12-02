@@ -12,9 +12,9 @@ import urllib.parse
 import urllib.request
 
 from core import source
-from nxhost import shared
+from nxsdk import api
 
-FIRMWARE_DIR = shared.LEGACY_DIR / "固件"      # 沿用旧版的位置，之前下载的固件还能用
+FIRMWARE_DIR = api.LEGACY_DIR / "固件"      # 沿用旧版的位置，之前下载的固件还能用
 ONLINE_URL = "https://download.liliwiki.com/firmware/ns/"
 
 

@@ -14,13 +14,14 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
-from nxhost import shared, version
+from nxhost import install
+from nxsdk import api as sdk
 
 # 和 1.0 用同一份清单文件：1.0 读最外层的字段，2.0 读 "v2" 这一节
 MANIFEST_URL = "https://download.liliwiki.com/toolbox/version.json"
 MANIFEST_ENV = "NXTOOLBOX_UPDATE_URL"      # 测试时指向本地的清单
 MANIFEST_SECTION = "v2"
-UPDATE_DIR = shared.DATA_DIR / "update"
+UPDATE_DIR = sdk.DATA_DIR / "update"
 INSTALLER_NAME = "NXToolbox-update.exe"
 USER_AGENT = "NXToolbox/2"
 DOWNLOAD_BLOCK = 256 * 1024
@@ -71,7 +72,7 @@ def check(current: str, timeout: float = 10) -> dict:
     if manifest.get("highlights"):
         parsed.update({k: manifest.get(k, parsed[k]) for k in ("headline", "highlights", "footer")})
     link = manifest.get("link") or parsed["link"]
-    return {"current": current, "latest": latest, "newer": version.newer(latest, current),
+    return {"current": current, "latest": latest, "newer": install.newer(latest, current),
             "notes": notes, "date": manifest.get("date", ""),
             "url": manifest["url"], "sha256": manifest["sha256"].lower(), "size": int(manifest.get("size", 0)),
             **parsed, "link": link if str(link).startswith("https://") else ""}

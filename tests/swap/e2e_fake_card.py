@@ -154,7 +154,7 @@ def run():
     os.environ["NXTOOLBOX_FAKE_SD"] = str(CARD)
     sys.path.insert(0, str(REPO))
     import host
-    from nxhost.api import Context
+    from nxsdk.api import Context
     tool = next(t for t in host.read_tools() if t["id"] == "swap")
     api = host.load_tool_api(tool, Context(base=host.BASE, frozen=False, process_t0=time.perf_counter(), tool=tool))
 

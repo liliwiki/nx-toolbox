@@ -23,7 +23,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nxhost import shared
+from nxsdk import api
 
 BIN_7Z = Path(__file__).resolve().parent.parent / "bin" / "7z" / "7z.exe"
 USER_AGENT = "NXToolbox/2.0"
@@ -33,7 +33,7 @@ ROOT_DIRS = ("atmosphere", "bootloader")
 ROOT_FILE = "payload.bin"
 FIRMWARE_MIN_NCA = 10
 ARCHIVE_EXTS = (".zip", ".7z", ".rar")
-CACHE_DIR = shared.DATA_DIR / "swap-cache"
+CACHE_DIR = api.DATA_DIR / "swap-cache"
 LOCK_NAME = "using.lock"
 HEAD_TIMEOUT = 10
 

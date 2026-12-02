@@ -1,4 +1,4 @@
-"""换包用到的存储卡信息。认卡、防电脑硬盘、弹出在共用的 nxhost.cards 里，这里只管和 Switch 有关的：
+"""换包用到的存储卡信息。认卡、防电脑硬盘、弹出在共用的 nxsdk.cards 里，这里只管和 Switch 有关的：
 卡上是不是大气层、装的什么版本。"""
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ import os
 import shutil
 import struct
 
-from nxhost import cards
+from nxsdk import cards
 
 FAKE_SD_ENV = "NXTOOLBOX_FAKE_SD"   # 开发用：把普通文件夹当成存储卡，多个用分号隔开
 

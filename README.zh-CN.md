@@ -51,13 +51,19 @@ Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目�
 host.py            宿主：同一个程序按参数启动成启动器或某个工具
 bootstrap.py       单文件安装程序
 setup/             安装和卸载界面
-nxhost/            启动器和工具共用的部分（设置、日志、更新、查找第三方程序）
+nxhost/            工具箱自己的部分：安装、更新、窗口、查找第三方程序
+nxsdk/             工具能用的公共接口：页面接口基类、后台任务、报错和日志、设置、认存储卡
 launcher/          启动器页面
-ui/                共用的样式和脚本
-tools/swap/        换包工具：main.py 是页面接口，core/ 是后端（模块说明见 core/__init__.py），
-                   index.html 和 web/ 是页面（宿主打开时把 web/ 里的文件嵌进页面）
+ui/                共用的样式和页面外壳
+tools/swap/        换包工具
+tools/partition/   换卡工具（换卡、调整分区）
 build.py           打包并自测
+tests/             测试：.venv\Scripts\python tests\run.py
 ```
+
+每个工具的结构一样：`tool.json`（描述）、`main.py`（页面接口）、`core/`（后端）、`index.html` 和 `web/`（页面，宿主打开时把 `web/` 里的文件嵌进页面）。
+
+分层：工具箱（`host.py`、`nxhost/`）和各工具都用 `nxsdk/`。工具只引用 `nxsdk` 和自己的 `core`，不引用 `nxhost`，也不引用别的工具；`nxsdk` 两边都不引用；工具箱不引用工具的代码。`tests/host/test_structure.py` 会检查这几条。
 
 每个工具是一个文件夹，带一份 `tool.json`。启动器只读这份描述，用独立进程启动工具；需要管理员权限的工具只在启动时单独提权。
 

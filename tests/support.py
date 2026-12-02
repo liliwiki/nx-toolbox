@@ -33,7 +33,7 @@ def temp_dir(test, prefix: str) -> Path:
 def load_tool(tool_id: str):
     """像真实运行时一样加载一个工具的接口对象。一个进程里只加载一个工具。"""
     import host
-    from nxhost.api import Context
+    from nxsdk.api import Context
     tool = next(t for t in host.read_tools() if t["id"] == tool_id)
     return host.load_tool_api(tool, Context(base=host.BASE, frozen=False, process_t0=time.perf_counter(), tool=tool))
 

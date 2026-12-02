@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 
-from nxhost.jobs import Cancelled
+from nxsdk.api import Cancelled
 
 CHUNK = 8 * 1024 * 1024           # 一次搬 8 MB，是扇区的整数倍
 

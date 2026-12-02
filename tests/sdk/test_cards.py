@@ -1,4 +1,4 @@
-"""共用的存储卡识别（nxhost/cards.py）。"""
+"""共用的存储卡识别（nxsdk/cards.py）。"""
 
 import os
 import struct
@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import support  # noqa: E402,F401
-from nxhost import cards  # noqa: E402
+from nxsdk import cards  # noqa: E402
 
 
 def descriptor_bytes(removable: bool, bus: int, vendor: str = "", product: str = "") -> bytes:
