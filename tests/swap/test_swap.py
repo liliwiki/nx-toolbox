@@ -1,4 +1,5 @@
-"""换包：每一项保留还是清除、不是存储卡时只动大气层文件夹、防电脑硬盘、真正执行一次清理和装包、快照恢复。
+"""换包：每一项保留还是清除、不是存储卡时只动大气层文件夹、防电脑硬盘、真正执行一次清理和装包、快照恢复、
+下载失败后重试不再下载、空卡装包的说法。
 
 存储卡用临时文件夹假扮（环境变量 NXTOOLBOX_FAKE_SD），不碰真实的卡。
 """
@@ -9,16 +10,21 @@ import struct
 import sys
 import tempfile
 import time
+import threading
 import unittest
 import zipfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import support  # noqa: E402
 from support import write  # noqa: E402
 
 api = support.load_tool("swap")
-from core import rules, sdcard  # noqa: E402  （要在加载工具之后，core 才是换包的）
+from core import card, firmware, rules, run, source  # noqa: E402  （要在加载工具之后，core 才是换包的）
+from core.plan import F_DOWNLOAD, S_DOWNLOAD, S_EXTRACT, S_INSTALL, S_VERIFY  # noqa: E402
 
 KEEP, DEL = True, False
 
@@ -149,8 +155,7 @@ def wait(timeout: float = 60) -> dict:
 
 
 def rules_listing(files: list[str]):
-    from core import package
-    return package.Listing("local", "x.zip", files=files)
+    return source.Listing("local", "x.zip", files=files)
 
 
 class CardTest(unittest.TestCase):
@@ -159,13 +164,13 @@ class CardTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="nxswap_card_"))
         build_card(self.root)
-        os.environ[sdcard.FAKE_SD_ENV] = str(self.root)
+        os.environ[card.FAKE_SD_ENV] = str(self.root)
         api._save(groups={}, user={}, patch_ids=[])
         api.use_source("none")
         self.card = str(self.root)
 
     def tearDown(self):
-        os.environ.pop(sdcard.FAKE_SD_ENV, None)
+        os.environ.pop(card.FAKE_SD_ENV, None)
         shutil.rmtree(self.root, ignore_errors=True)
 
     def verdict(self, path: str) -> bool:
@@ -435,8 +440,8 @@ class RunOnCardTest(CardTest):
             z.writestr("bootloader/hekate_ipl.ini", "[new]")
             z.writestr("switch/NewTool/NewTool.nro", "new")
             z.writestr("payload.bin", "payload")
-        source = api.use_source("local", str(archive))
-        self.assertEqual(source["kind"], "local", source)
+        picked = api.use_source("local", str(archive))
+        self.assertEqual(picked["kind"], "local", picked)
         plan = api.plan(self.card)
         self.assertGreater(plan["totals"]["install"], 0)
         self.assertTrue(api.start(self.card, plan["totals"]["delete"]).get("ok"))
@@ -452,7 +457,7 @@ class NotACardTest(unittest.TestCase):
     """普通文件夹（电脑硬盘、移动硬盘上的）：只在大气层自己的文件夹里清黑名单。"""
 
     def setUp(self):
-        os.environ.pop(sdcard.FAKE_SD_ENV, None)
+        os.environ.pop(card.FAKE_SD_ENV, None)
         self.root = Path(tempfile.mkdtemp(prefix="nxswap_folder_"))
         build_card(self.root)
         api._save(groups={}, user={}, patch_ids=[])
@@ -463,7 +468,7 @@ class NotACardTest(unittest.TestCase):
         shutil.rmtree(self.root, ignore_errors=True)
 
     def test_only_blacklist_inside_switch_folders(self):
-        self.assertFalse(sdcard.is_card(self.card))
+        self.assertFalse(card.is_card(self.card))
         ruleset = api._rules(self.card)
         self.assertEqual(ruleset.evaluate("config/sys-clk").keep, DEL)
         self.assertEqual(ruleset.evaluate("atmosphere/contents/420000000007e51a").keep, DEL)
@@ -516,11 +521,166 @@ class ComputerDriveTest(unittest.TestCase):
 
     def test_detect_never_lists_computer_drives(self):
         from nxhost import cards
-        os.environ.pop(sdcard.FAKE_SD_ENV, None)
+        os.environ.pop(card.FAKE_SD_ENV, None)
         found = [c["path"] for c in api.cards()]
         self.assertNotIn(cards.system_letter(), found)
         for path in found:
             self.assertTrue(cards.drive_is_card(path), path)
+
+
+# package3 头：大气层 1.9.0，支持系统 19.0.0
+PACKAGE3 = b"PK31" + bytes(0x30) + bytes([0, 0, 0, 19]) + bytes([0, 0, 9, 1])
+
+
+def make_package(path: Path, extra: str = "") -> None:
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("atmosphere/package3", PACKAGE3)
+        z.writestr("bootloader/hekate_ipl.ini", "[new]" + extra)
+        z.writestr("switch/NewTool/NewTool.nro", "new")
+
+
+class _Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.gets += 1
+        super().do_GET()
+
+
+class DownloadCacheTest(unittest.TestCase):
+    """在线下载的整合包和固件：没装好留着，重试不再下载；装好了、包坏了、服务器上换了就不用它。"""
+
+    def setUp(self):
+        self.web = support.temp_dir(self, "nxswap_web_")
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Handler, directory=str(self.web)))
+        self.server.gets = 0
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.root = support.temp_dir(self, "nxswap_empty_")      # 空卡
+        os.environ[card.FAKE_SD_ENV] = str(self.root)
+        self.addCleanup(os.environ.pop, card.FAKE_SD_ENV, None)
+        api._save(groups={}, user={}, patch_ids=[], snapshot=True)
+        self.card = str(self.root)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/package.zip"
+
+    def use_online(self, extra: str = "") -> None:
+        """在线整合包：清单从同一个文件读，网址指到本机的临时网站（测试环境里 Range 不好假扮）。"""
+        make_package(self.web / "package.zip", extra)
+        listing = source.list_local(str(self.web / "package.zip"))
+        listing.kind, listing.location, listing.remote = "online", self.url, source.remote_identity(self.url)
+        api._listing = listing
+
+    def run_once(self, fail: bool = False) -> tuple[dict, dict]:
+        plan = api.plan(self.card)
+        with mock.patch.object(run, "_crc", side_effect=OSError("校验失败（测试）")) if fail else mock.MagicMock():
+            started = api.start(self.card, plan["totals"]["delete"])
+            self.assertTrue(started.get("ok"), started)
+            state = wait()
+        return started, state
+
+    def test_failed_install_keeps_package_and_retry_skips_download(self):
+        self.use_online()
+        started, state = self.run_once(fail=True)
+        self.assertIn(S_DOWNLOAD, started["steps"])
+        self.assertTrue(state["error"])
+        self.assertEqual(self.server.gets, 1)
+        self.assertTrue(api.source()["downloaded"], "没装好，下载好的包要留着")
+
+        started, state = self.run_once()
+        self.assertNotIn(S_DOWNLOAD, started["steps"])
+        self.assertIsNone(state["error"], state)
+        self.assertEqual(self.server.gets, 1, "重试不应该再下载")
+        self.assertFalse(api.source()["downloaded"], "装好了就删掉")
+        self.assertFalse(source.has(self.url))
+        self.assertEqual((self.root / "bootloader/hekate_ipl.ini").read_text(encoding="utf-8"), "[new]")
+
+    def test_changed_on_server_downloads_again(self):
+        self.use_online()
+        self.run_once(fail=True)
+        self.use_online(extra="，服务器上换了新包")
+        self.assertFalse(api.source()["downloaded"])
+        started, state = self.run_once()
+        self.assertIn(S_DOWNLOAD, started["steps"])
+        self.assertIsNone(state["error"], state)
+        self.assertEqual(self.server.gets, 2)
+
+    def test_broken_package_is_not_kept(self):
+        self.use_online()
+        (self.web / "package.zip").write_bytes(b"not a zip" * 100)
+        api._listing.remote = source.remote_identity(self.url)
+        _, state = self.run_once()
+        self.assertTrue(state["error"])
+        self.assertFalse(source.has(self.url), "坏包留着没用")
+
+    def test_empty_card_is_install_without_snapshot(self):
+        self.use_online()
+        plan = api.plan(self.card)
+        self.assertEqual(plan["mode"], "install")
+        self.assertEqual(plan["totals"]["delete"], 0)
+        self.assertFalse(plan["totals"]["backup"], "空卡没有东西可备份")
+        before = len(api.snapshots()["items"])
+        started, state = self.run_once()
+        self.assertEqual(started["steps"], [S_DOWNLOAD, S_EXTRACT, S_INSTALL, S_VERIFY])
+        self.assertIsNone(state["error"], state)
+        self.assertEqual(state["result"]["mode"], "install")
+        self.assertEqual(len(api.snapshots()["items"]), before)
+
+    def test_card_with_old_version_is_update(self):
+        write(self.root, "atmosphere/package3", b"PK31" + bytes(60))
+        write(self.root, "bootloader/hekate_ipl.ini", "[old]")
+        self.use_online()
+        plan = api.plan(self.card)
+        self.assertEqual(plan["mode"], "update")
+        self.assertTrue(plan["totals"]["backup"], "会覆盖卡上的文件，要能备份")
+
+    def test_firmware_retry_skips_download(self):
+        with zipfile.ZipFile(self.web / "fw.zip", "w") as z:
+            for i in range(source.FIRMWARE_MIN_NCA + 1):
+                z.writestr(f"fw/{i:02d}.nca", "nca")
+        item = {"name": "19.0.0", "url": self.url.replace("package.zip", "fw.zip"), "file": "fw.zip", "version": "19.0.0"}
+        with mock.patch("shutil.copyfile", side_effect=OSError("写不进去（测试）")):
+            started = api.firmware_install(self.card, item)
+            state = wait()
+        self.assertIn(F_DOWNLOAD, started["steps"])
+        self.assertTrue(state["error"])
+        self.assertTrue(firmware.downloaded(item))
+        self.assertFalse((firmware.FIRMWARE_DIR / "fw.zip").exists(), "在线下载的不进本地固件")
+
+        started = api.firmware_install(self.card, item)
+        state = wait()
+        self.assertNotIn(F_DOWNLOAD, started["steps"])
+        self.assertIsNone(state["error"], state)
+        self.assertEqual(self.server.gets, 1)
+        self.assertFalse(firmware.downloaded(item))
+        self.assertTrue((self.root / "19.0.0/00.nca").is_file())
+
+
+class CacheFolderTest(unittest.TestCase):
+    """关窗口删自己的缓存；打开时清掉已经关掉的窗口留下的，别的窗口还开着就不动。"""
+
+    def test_close_removes_this_window_cache(self):
+        folder = source.session_dir()
+        write(folder, "d1/package.zip", "zip")
+        source.close()
+        self.assertFalse(folder.exists())
+
+    @unittest.skipUnless(os.name == "nt", "靠 Windows 上打开的文件删不掉来判断窗口还开着")
+    def test_sweep_skips_windows_still_open(self):
+        alive, dead = source.CACHE_DIR / "walive", source.CACHE_DIR / "wdead"
+        write(dead, source.LOCK_NAME, "")
+        write(dead, "d1/package.zip", "zip")
+        write(alive, "d1/package.zip", "zip")
+        handle = open(alive / source.LOCK_NAME, "w")
+        try:
+            source.sweep()
+            self.assertFalse(dead.exists())
+            self.assertTrue((alive / "d1/package.zip").exists())
+        finally:
+            handle.close()
+        source.sweep()
+        self.assertFalse(alive.exists())
 
 
 if __name__ == "__main__":

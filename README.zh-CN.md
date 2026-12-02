@@ -54,7 +54,8 @@ setup/             安装和卸载界面
 nxhost/            启动器和工具共用的部分（设置、日志、更新、查找第三方程序）
 launcher/          启动器页面
 ui/                共用的样式和脚本
-tools/swap/        换包工具（core/ 是后端，index.html 是页面）
+tools/swap/        换包工具：main.py 是页面接口，core/ 是后端（模块说明见 core/__init__.py），
+                   index.html 和 web/ 是页面（宿主打开时把 web/ 里的文件嵌进页面）
 build.py           打包并自测
 ```
 

@@ -54,7 +54,8 @@ setup/             Install and uninstall screens
 nxhost/            Shared by the launcher and tools (settings, log, update, program detection)
 launcher/          Launcher page
 ui/                Shared styles and scripts
-tools/swap/        Package swap tool (core/ is the backend, index.html is the page)
+tools/swap/        Package swap tool: main.py is the page API, core/ is the backend (modules described in
+                   core/__init__.py), index.html and web/ are the page (the host inlines web/ files when opening it)
 build.py           Build and self-test
 ```
 

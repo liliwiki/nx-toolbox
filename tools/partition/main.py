@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from core import disk, layout, migrate, userfs
-from nxhost import shared
+from nxhost import errors, shared
 from nxhost.api import BaseApi
 from nxhost.jobs import Cancelled, Job
 
@@ -52,7 +52,7 @@ class Api(BaseApi):
         except ERRORS as exc:
             return {"error": str(exc)}
         except OSError as exc:
-            return {"error": f"读不了这张卡：{exc.strerror or exc}"}
+            return {"error": f"读不了这张卡：{errors.explain(exc)}"}
         return self._seen[number]
 
     def stage(self) -> dict:
@@ -119,7 +119,7 @@ class Api(BaseApi):
                 shared.oplog_add(TOOL_NAME, title, "已停止" + (half_done if job.snapshot()["danger"] else ""), ok=False)
                 raise
             except Exception as exc:
-                shared.oplog_add(TOOL_NAME, title, f"失败：{exc}", ok=False)
+                shared.oplog_add(TOOL_NAME, title, f"失败：{errors.explain(exc)}", ok=False)
                 raise
             shared.oplog_add(TOOL_NAME, title, result.pop("log", ""))
             return result

@@ -54,6 +54,9 @@ class BaseApi:
             threading.Timer(0.3, self._window.destroy).start()
         return info
 
+    def _shutdown(self) -> None:
+        """窗口关掉之后、程序退出之前调一次。工具要收尾（删临时下载等）就重写它。"""
+
     def settings(self) -> dict:
         return shared.load_settings()
 

@@ -1,0 +1,58 @@
+/* 换包自己的样式。共用的在 ui/base.css */
+.dev .use{flex:1;min-width:120px;max-width:210px}
+.hero{display:flex;flex-direction:column;gap:14px;position:relative}
+.eyebrow{font-size:12px;font-weight:600;color:var(--link)}
+.eyebrow.warn{color:var(--orange)}
+.ver{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ver .old{color:var(--faint);font-weight:500}
+.ver svg{color:var(--faint);animation:nudge 2.4s var(--ease) infinite}
+@keyframes nudge{0%,60%,100%{transform:none}30%{transform:translateX(5px)}}
+.src{display:inline-flex;align-items:center;gap:4px;padding:3px 8px 3px 11px;border-radius:13px;background:var(--fill);font-size:13px;transition:background .2s}
+.src:hover{background:var(--fill-h)}
+.sumline b{font-weight:600;font-variant-numeric:tabular-nums}
+.sumline .d{color:var(--red)}.sumline .i{color:var(--link)}
+.prog{display:grid;gap:8px}
+.grp{border-top:1px solid var(--hair)}
+.grp:first-child{border-top:0}
+.grp-h{display:flex;align-items:center;gap:10px;padding:11px 14px}
+.disc{display:grid;place-items:center;width:22px;height:22px;border-radius:6px;color:var(--faint);transition:background .2s}
+.disc:hover{background:var(--fill)}
+.disc svg{transition:transform .32s var(--ease)}
+.grp.open>.grp-h .disc svg{transform:rotate(90deg)}
+.grp-t{flex:1;min-width:0;cursor:pointer}
+.grp-t strong{font-weight:500;display:block}
+.grp-t span{font-size:12px;color:var(--muted);display:block}
+.pill{font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:color .3s}
+.pill.keep{color:var(--green)}.pill.del{color:var(--red)}.pill.swap{color:var(--link)}.pill.mix{color:var(--orange)}.pill.wait{color:var(--faint)}
+.pill.busy::before{content:"";width:11px;height:11px;border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;animation:spin .8s linear infinite}
+.grp-b{display:grid;grid-template-rows:0fr;transition:grid-template-rows .42s var(--ease)}
+.grp.open .grp-b{grid-template-rows:1fr}
+.grp-in{overflow:hidden;min-height:0}
+.sub{display:flex;align-items:center;gap:8px;padding:6px 14px 6px 46px;border-top:1px solid var(--hair);font-size:13px}
+.sub.fresh{animation:rise .32s var(--ease) both}
+.plain .cb,.plain .pill,.plain .why{display:none}
+.card>.sub:first-child{border-top:0}
+.sub .disc.on svg{transform:rotate(90deg)}
+.disc-sp{width:22px;flex:none}
+.sub .fi{display:grid;place-items:center;color:var(--link);cursor:default}
+.sub .fi.f{color:var(--faint)}
+.sub .nm{cursor:default}
+.sub .tn{font-family:var(--font);font-weight:500;font-size:13px}
+.sub .why.mix{color:var(--orange)}
+.sub .mono{flex:1;min-width:0;overflow-wrap:anywhere}
+.sub em{font-style:normal;color:var(--faint);font-family:var(--font);margin-left:6px}
+.sub .why{font-size:12px;color:var(--muted);white-space:nowrap}
+.sub .why.del{color:var(--red)}.sub .why.swap{color:var(--link)}
+.lk{display:grid;place-items:center;width:18px;height:18px;color:var(--faint);flex:none}
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;padding:40px 22px}
+.slot{position:relative;width:96px;height:104px;color:var(--link)}
+.slot svg{position:absolute;left:24px;top:0;animation:insert 2.8s var(--ease) infinite}
+.slot::after{content:"";position:absolute;left:8px;right:8px;bottom:14px;height:4px;border-radius:2px;background:var(--line)}
+@keyframes insert{0%{transform:translateY(-6px);opacity:0}25%{opacity:1}60%,80%{transform:translateY(34px);opacity:1}100%{transform:translateY(34px);opacity:0}}
+.how{display:grid;gap:10px}
+.how div{display:grid;grid-template-columns:22px 1fr;gap:10px}
+.how b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--fill);font-size:11px}
+.how p{color:var(--muted)}.how strong{color:var(--text);font-weight:600}
+.rl{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--hair);font-size:13px}
+.rl .mono{flex:1;min-width:0;overflow-wrap:anywhere}
+.rl.miss .mono{color:var(--faint)}

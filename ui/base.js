@@ -140,7 +140,7 @@ function toolShell({ state, api, brand, pages, views, back = () => '', onBack = 
   const settle = () => navbar.classList.toggle('scrolled', main.scrollTop > HIDE_TITLE_AT);
   function drawSide() {
     $('#side').innerHTML = `<div class="brand">${esc(brand)}</div>` + pages.map(p =>
-      `${p.bottom ? '<span class="sp"></span>' : ''}<button class="nav ${state.page === p.id ? 'on' : ''}" data-p="${p.id}" ${state.page === p.id ? 'aria-current="page"' : ''}>${ic(p.icon)}<span>${esc(p.name)}</span></button>`).join('');
+      `${p.bottom ? '<span class="sp"></span>' : ''}<button class="nav ${state.page === p.id ? 'on' : ''}" data-p="${p.id}" title="${esc(p.name)}" aria-label="${esc(p.name)}" ${state.page === p.id ? 'aria-current="page"' : ''}>${ic(p.icon)}<span>${esc(p.name)}</span></button>`).join('');
     $$('#side .nav').forEach(x => x.onclick = () => nav(x.dataset.p));
   }
   async function nav(p) {

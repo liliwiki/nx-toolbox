@@ -1,4 +1,7 @@
-"""固件：本地和在线列表，放进存储卡。"""
+"""固件列表：本地的和在线的。放进存储卡在 core/run.py。
+
+本地固件（FIRMWARE_DIR）是用户自己添加的和旧版下载的，一直留着，用户自己管理。
+在线固件下载到缓存（core/source.py）：装成功了删，没装好留着重试用，关窗口删。"""
 
 from __future__ import annotations
 
@@ -8,14 +11,11 @@ import shutil
 import urllib.parse
 import urllib.request
 
-from core import package
-from nxhost.jobs import Job
+from core import source
 from nxhost import shared
 
 FIRMWARE_DIR = shared.LEGACY_DIR / "固件"      # 沿用旧版的位置，之前下载的固件还能用
 ONLINE_URL = "https://download.liliwiki.com/firmware/ns/"
-S_DOWNLOAD, S_EXTRACT, S_COPY = "下载固件", "解压", "复制到存储卡"
-SEARCH_DEPTH = 3
 
 
 def version_of(name: str) -> str | None:
@@ -31,7 +31,7 @@ def local() -> list[dict]:
     FIRMWARE_DIR.mkdir(parents=True, exist_ok=True)
     items = []
     for path in FIRMWARE_DIR.rglob("*"):
-        if path.is_file() and path.suffix.lower() in package.ARCHIVE_EXTS:
+        if path.is_file() and path.suffix.lower() in source.ARCHIVE_EXTS:
             items.append({"name": path.stem, "path": str(path), "mb": round(path.stat().st_size / 1048576),
                           "version": version_of(path.name)})
     return sorted(items, key=_sort_key, reverse=True)
@@ -55,10 +55,10 @@ def online() -> list[dict]:
     return sorted(items, key=_sort_key, reverse=True)
 
 
-def add_local(source: str) -> str:
+def add_local(path: str) -> str:
     FIRMWARE_DIR.mkdir(parents=True, exist_ok=True)
-    dest = FIRMWARE_DIR / os.path.basename(source)
-    shutil.copyfile(source, dest)
+    dest = FIRMWARE_DIR / os.path.basename(path)
+    shutil.copyfile(path, dest)
     return str(dest)
 
 
@@ -69,62 +69,14 @@ def delete_local(path: str) -> None:
     os.remove(full)
 
 
-def _find_source(root: str) -> str | None:
-    """固件就是一堆 .nca 文件，找到直接装着它们的那个文件夹。"""
-    level = [root]
-    for _ in range(SEARCH_DEPTH):
-        next_level = []
-        for folder in level:
-            try:
-                entries = list(os.scandir(folder))
-            except OSError:
-                continue
-            if any(e.name.lower().endswith(".nca") for e in entries):
-                return folder
-            next_level += [e.path for e in entries if e.is_dir()]
-        level = next_level
-    return None
+def cached(item: dict) -> str | None:
+    """这个在线固件之前下载过（上次没装好），服务器上也没换，就直接用。问不到服务器也直接用。"""
+    url = item.get("url")
+    if not url or not source.has(url):
+        return None
+    return source.lookup(url, source.remote_identity(url))
 
 
-def steps(item: dict) -> list[str]:
-    return ([S_DOWNLOAD] if item.get("url") else []) + [S_EXTRACT, S_COPY]
-
-
-def install(job: Job, sd_root: str, item: dict) -> dict:
-    archive = item.get("path")
-    if item.get("url"):
-        job.step(S_DOWNLOAD)
-        FIRMWARE_DIR.mkdir(parents=True, exist_ok=True)
-        archive = str(FIRMWARE_DIR / item["file"])
-        partial = archive + ".part"
-        try:
-            package.download(item["url"], partial,
-                             lambda done, total: job.progress(done / total if total else 0, f"{done / 1048576:.0f} / {total / 1048576:.0f} MB"),
-                             job.check)
-            os.replace(partial, archive)
-        finally:
-            if os.path.exists(partial):
-                os.remove(partial)
-    work_dir = package.make_work_dir()
-    try:
-        job.step(S_EXTRACT)
-        package.extract(archive, work_dir, lambda done, total, name: job.progress(done / total, f"{done} / {total}", name), job.check)
-        source = _find_source(work_dir)
-        if source is None:
-            raise OSError("压缩包里没有找到固件文件（.nca）")
-        job.step(S_COPY)
-        folder = item["name"]
-        target = os.path.join(sd_root, folder)
-        names = os.listdir(source)
-        os.makedirs(target, exist_ok=True)
-        for index, name in enumerate(names, 1):
-            job.check()
-            path = os.path.join(source, name)
-            if os.path.isdir(path):
-                shutil.copytree(path, os.path.join(target, name), dirs_exist_ok=True)
-            else:
-                shutil.copyfile(path, os.path.join(target, name))
-            job.progress(index / len(names), f"{index} / {len(names)}", name)
-        return {"folder": folder, "files": len(names)}
-    finally:
-        package.remove_work_dir(work_dir)
+def downloaded(item: dict) -> bool:
+    """列表上标"已下载"用，不联网。"""
+    return bool(item.get("url")) and source.lookup(item["url"]) is not None

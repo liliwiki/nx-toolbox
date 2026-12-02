@@ -1,7 +1,12 @@
-"""整合包：不下载就列出里面的文件、下载、解压。
+"""压缩包从哪来：读整合包的文件清单、下载（带缓存）、解压。整合包和固件共用。
 
-在线的 zip 用 HTTP Range 只取末尾的目录区，几十 KB 就能知道包里有什么，
-这样点"更新"之前就能算出会改动哪些文件。
+- 清单：在线的 zip 用 HTTP Range 只取末尾的目录区，几十 KB 就能知道包里有什么，
+  这样点"更新"之前就能算出会改动哪些文件。
+- 下载缓存：下载好以后先留着，装失败了重试不用再下一遍。
+  装成功了马上删（drop）；失败、停止都留着，同一个窗口里重试直接用。
+  关窗口时删掉这个窗口的整个缓存文件夹（close）；程序崩溃或被强制结束没来得及删的，下次打开时清掉（sweep）。
+  每个窗口一个自己的文件夹，里面放一个一直开着的占用文件。别的窗口还开着时，
+  它的占用文件删不掉，sweep 就跳过它，不会把正在用的缓存删了。解压用的临时文件夹也放在这里面，一起清。
 """
 
 from __future__ import annotations
@@ -12,12 +17,13 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nxhost.jobs import Cancelled
+from nxhost import shared
 
 BIN_7Z = Path(__file__).resolve().parent.parent / "bin" / "7z" / "7z.exe"
 USER_AGENT = "NXToolbox/2.0"
@@ -27,6 +33,9 @@ ROOT_DIRS = ("atmosphere", "bootloader")
 ROOT_FILE = "payload.bin"
 FIRMWARE_MIN_NCA = 10
 ARCHIVE_EXTS = (".zip", ".7z", ".rar")
+CACHE_DIR = shared.DATA_DIR / "swap-cache"
+LOCK_NAME = "using.lock"
+HEAD_TIMEOUT = 10
 
 
 @dataclass
@@ -36,6 +45,7 @@ class Listing:
     files: list[str] = field(default_factory=list)   # 相对整合包根目录
     prefix: str = ""               # 压缩包里根目录前面多套的那层文件夹
     size: int = 0                  # 压缩包大小
+    remote: dict | None = None     # 在线的：读清单时服务器上这个文件的样子（identity），用来认下载好的包
     ams: str | None = None
     hos: str | None = None
     lists: dict = field(default_factory=lambda: {"white": [], "black": []})
@@ -53,6 +63,7 @@ class HttpRangeFile(io.RawIOBase):
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             self.size = int(resp.headers.get("Content-Length") or 0)
+            self.identity = identity(resp.headers)
             if resp.headers.get("Accept-Ranges", "").lower() != "bytes" or not self.size:
                 raise OSError("服务器不支持分段读取")
 
@@ -141,7 +152,7 @@ def _listing_from_zip(archive: zipfile.ZipFile, listing: Listing) -> Listing:
 def list_online(url: str) -> Listing:
     remote = HttpRangeFile(url)
     with zipfile.ZipFile(remote) as archive:
-        return _listing_from_zip(archive, Listing("online", url, size=remote.size))
+        return _listing_from_zip(archive, Listing("online", url, size=remote.size, remote=remote.identity))
 
 
 def _list_7z(path: str) -> list[str]:
@@ -189,11 +200,13 @@ def list_local(path: str) -> Listing:
     return listing
 
 
-def download(url: str, dest: str, progress, check) -> None:
-    """progress(已下载字节, 总字节)；check() 在需要取消时抛 Cancelled。"""
+def download(url: str, dest: str, progress, check) -> dict:
+    """progress(已下载字节, 总字节)；check() 在需要取消时抛 Cancelled。
+    返回服务器上这个文件的样子（identity）。没下完整就抛 OSError。"""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
     with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
-        total = int(resp.headers.get("Content-Length") or 0)
+        info = identity(resp.headers)
+        total = info["size"]
         done = 0
         while True:
             check()
@@ -203,6 +216,9 @@ def download(url: str, dest: str, progress, check) -> None:
             out.write(block)
             done += len(block)
             progress(done, total)
+    if total and done != total:
+        raise OSError(f"下载不完整（{done / 1048576:.1f} / {total / 1048576:.1f} MB），请检查网络后重试")
+    return info
 
 
 def extract(archive_path: str, dest: str, progress, check) -> None:
@@ -224,8 +240,133 @@ def extract(archive_path: str, dest: str, progress, check) -> None:
     progress(1, 1, "")
 
 
-def make_work_dir() -> str:
-    return tempfile.mkdtemp(prefix="nxtoolbox_")
+# ---- 下载缓存 ----
+
+_lock = threading.Lock()
+_dir: Path | None = None
+_handle = None
+_entries: dict[str, dict] = {}       # 网址 → {"path", "size", "etag", "modified"}
+
+
+def session_dir() -> Path:
+    """这个窗口的缓存文件夹，第一次用时建好并占住。"""
+    global _dir, _handle
+    with _lock:
+        if _dir is None:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(prefix="w", dir=CACHE_DIR))
+            _handle = open(folder / LOCK_NAME, "w")
+            _dir = folder
+        return _dir
+
+
+def sweep() -> None:
+    """清掉已经关掉的窗口留下的缓存。打开窗口时调一次。"""
+    if not CACHE_DIR.is_dir():
+        return
+    for folder in CACHE_DIR.iterdir():
+        if folder == _dir:
+            continue
+        if folder.is_dir():
+            try:
+                (folder / LOCK_NAME).unlink(missing_ok=True)   # 删不掉说明那个窗口还开着
+            except OSError:
+                continue
+            shutil.rmtree(folder, ignore_errors=True)
+        else:
+            try:
+                folder.unlink()
+            except OSError:
+                pass
+
+
+def close() -> None:
+    """关窗口：删掉这个窗口的全部缓存。"""
+    global _dir, _handle
+    with _lock:
+        _entries.clear()
+        if _handle is not None:
+            _handle.close()
+            _handle = None
+        if _dir is not None:
+            shutil.rmtree(_dir, ignore_errors=True)
+            _dir = None
+
+
+def work_dir() -> str:
+    """解压用的临时文件夹，在这个窗口的缓存文件夹里，关窗口时一起删。"""
+    return tempfile.mkdtemp(prefix="x", dir=session_dir())
+
+
+def identity(headers) -> dict:
+    """用来判断服务器上的文件换没换：大小、ETag、最后修改时间。"""
+    return {"size": int(headers.get("Content-Length") or 0), "etag": headers.get("ETag") or "",
+            "modified": headers.get("Last-Modified") or ""}
+
+
+def remote_identity(url: str) -> dict | None:
+    """问一下服务器现在的文件是什么样的，问不到返回 None。"""
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=HEAD_TIMEOUT) as resp:
+            return identity(resp.headers)
+    except OSError:
+        return None
+
+
+def _same(saved: dict, now: dict) -> bool:
+    """大小必须一样；ETag、修改时间两边都有的才比。"""
+    if now.get("size") and saved["size"] != now["size"]:
+        return False
+    return all(not (saved[k] and now.get(k)) or saved[k] == now[k] for k in ("etag", "modified"))
+
+
+def lookup(url: str, now: dict | None = None) -> str | None:
+    """下载好的文件还能不能直接用。now 是服务器现在的样子，给 None 表示不比（问不到服务器）。
+    文件不完整或服务器上已经换了，就删掉，返回 None。"""
+    with _lock:
+        entry = _entries.get(url)
+    if entry is None:
+        return None
+    path = entry["path"]
+    try:
+        complete = os.path.getsize(path) == entry["size"]
+    except OSError:
+        complete = False
+    if complete and (now is None or _same(entry, now)):
+        return path
+    drop(url)
+    return None
+
+
+def fetch(url: str, name: str, progress, check) -> str:
+    """下载到缓存里，返回本地路径。先写 .part，下完整了才算数；中途失败或停止就删掉。"""
+    drop(url)
+    folder = Path(tempfile.mkdtemp(prefix="d", dir=session_dir()))
+    path = folder / name
+    partial = folder / (name + ".part")
+    try:
+        info = download(url, str(partial), progress, check)
+        os.replace(partial, path)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    with _lock:
+        _entries[url] = {**info, "size": os.path.getsize(path), "path": str(path)}
+    return str(path)
+
+
+def drop(url: str) -> None:
+    """不要这个下载了：装成功了，或者包是坏的。"""
+    with _lock:
+        entry = _entries.pop(url, None)
+    if entry:
+        shutil.rmtree(Path(entry["path"]).parent, ignore_errors=True)
+
+
+def has(url: str) -> bool:
+    with _lock:
+        return url in _entries
 
 
 def remove_work_dir(path: str) -> None:

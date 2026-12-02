@@ -18,6 +18,7 @@ from pathlib import Path
 from core import clone, disk, emucfg, emufile, fat32, layout, userfs
 from core.layout import ALIGN_SECTORS, BOOT_SECTORS, MB_SECTORS, SECTOR, Card, Partition, RawEmummc
 from core.xts import UNIT, Xts
+from nxhost import errors
 
 SKIP_NAMES = {"system volume information", "$recycle.bin"}     # Windows 自己放在卡上的，不搬
 CLUSTER = fat32.CLUSTER_BYTES
@@ -59,7 +60,7 @@ def walk(root: Path):
         try:
             entries = sorted(os.scandir(root / rel), key=lambda e: e.name.lower())
         except OSError as exc:
-            raise MigrateError(f"读不了卡上的文件夹 {rel or '/'}：{exc.strerror or exc}") from exc
+            raise MigrateError(f"读不了卡上的文件夹 {rel or '/'}：{errors.explain(exc)}") from exc
         for entry in entries:
             if not rel and entry.name.lower() in SKIP_NAMES:
                 continue
@@ -252,7 +253,7 @@ def emu_details(source) -> list[dict]:
         except userfs.UserError as exc:
             item["reason"] = str(exc)
         except OSError as exc:
-            item["reason"] = f"读不了这个虚拟系统：{exc.strerror or exc}"
+            item["reason"] = f"读不了这个虚拟系统：{errors.explain(exc)}"
         details.append(item)
     return details
 
@@ -277,7 +278,7 @@ def file_emu_details(root: Path) -> list[dict]:
             except userfs.UserError as exc:
                 item["reason"] = str(exc)
             except OSError as exc:
-                item["reason"] = f"读不了这个虚拟系统：{exc.strerror or exc}"
+                item["reason"] = f"读不了这个虚拟系统：{errors.explain(exc)}"
         else:
             item["reason"] = "找不到它的镜像文件（eMMC/00）"
         details.append(item)

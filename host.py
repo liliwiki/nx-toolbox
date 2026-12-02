@@ -19,6 +19,7 @@ import ctypes
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,9 +33,10 @@ BASE = Path(getattr(sys, "_MEIPASS", SOURCE_DIR))                 # 界面、工
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from nxhost import install, procs, shared, update, version
+from nxhost import errors, install, procs, shared, update, version
 from nxhost.api import BaseApi, Context
 from nxhost.detect import PROGRAMS, detect
+from nxhost.screen import place as place_window
 
 VERSION = version.read(BASE).get("version", "0.0.0")
 TOOLS_DIR = BASE / "tools"
@@ -42,6 +44,7 @@ SW_SHOWNORMAL = 1
 ERROR_ACCESS_DENIED = 5
 DEV_PORT = 8770
 LAUNCHER_SIZE, TOOL_SIZE, SETUP_SIZE = (800, 700), (1060, 780), (560, 640)
+MIN_WIDTH, MIN_HEIGHT = 560, 420        # 页面在这么小的窗口里也能用（导航只留图标）
 
 
 def host_cmd(*args: str) -> list[str]:
@@ -68,9 +71,24 @@ def read_tools() -> list[dict]:
     return sorted(tools, key=lambda t: t.get("order", 99))
 
 
+# 页面里引用的同一文件夹下的样式和脚本：<link rel="stylesheet" href="web/x.css">、<script src="web/x.js"></script>
+_LOCAL_REF = re.compile(r'<link rel="stylesheet" href="([^":]+)">|<script src="([^":]+)"></script>')
+
+
 def render_page(page: Path) -> str:
-    """把共用的样式和脚本塞进页面，工具页面不用关心它们放在哪。"""
-    html = page.read_text(encoding="utf-8")
+    """把共用的样式和脚本塞进页面，工具页面不用关心它们放在哪。
+    页面是以字符串交给 WebView 的，没有所在的文件夹，所以页面自己拆出去的样式和脚本也要直接嵌进来。"""
+    def inline(match: re.Match) -> str:
+        css, js = match.groups()
+        path = (page.parent / (css or js)).resolve()
+        if page.parent.resolve() not in path.parents:
+            return match.group(0)
+        tag = "style" if css else "script"
+        # 内容里出现结束标签会把这一段提前截断；JS 字符串里写成 <\/script> 意思不变
+        text = re.sub(f"</({tag})", r"<\\/\1", path.read_text(encoding="utf-8"), flags=re.IGNORECASE)
+        return f"<{tag}>{text}</{tag}>"
+
+    html = _LOCAL_REF.sub(inline, page.read_text(encoding="utf-8"))
     for mark, name in (("/*BASE_CSS*/", "base.css"), ("/*BASE_JS*/", "base.js")):
         html = html.replace(mark, (BASE / "ui" / name).read_text(encoding="utf-8"))
     return html
@@ -100,7 +118,7 @@ class LauncherApi(BaseApi):
         try:
             self._update_info = update.check(VERSION)
         except Exception as exc:
-            return {"error": f"检查不了更新：{exc}"}
+            return {"error": f"检查不了更新：{errors.report(exc, '检查更新')}"}
         return {k: self._update_info[k] for k in ("current", "latest", "newer", "notes", "date", "size")}
 
     def start_update(self) -> dict:
@@ -122,7 +140,7 @@ class LauncherApi(BaseApi):
                 self._installer = update.download(info, progress)
                 self._update.update(state="ready", frac=1.0)
             except Exception as exc:
-                self._update.update(state="error", error=str(exc))
+                self._update.update(state="error", error=errors.report(exc, "下载新版"))
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
@@ -246,7 +264,7 @@ class SetupApi(BaseApi):
                                 lambda frac: self._state.update(frac=frac))
                 self._state.update(state="done", frac=1.0)
             except Exception as exc:
-                self._state.update(state="error", error=str(exc))
+                self._state.update(state="error", error=errors.report(exc, "安装"))
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
@@ -311,6 +329,7 @@ def main() -> None:
     parser.add_argument("--source", help="setup：新版文件所在的文件夹")
     parser.add_argument("--manage", action="store_true", help="uninstall：从安装程序进来的，多给一个打开按钮")
     args = parser.parse_args()
+    errors.setup_log()
 
     ctx = Context(base=BASE, frozen=FROZEN, process_t0=T0, click_t0=args.t0, selftest=args.selftest)
     screen = args.cmd if args.cmd in ("setup", "uninstall") else args.tool if args.tool in ("setup", "uninstall") else None
@@ -346,12 +365,15 @@ def main() -> None:
     import webview
 
     dark = shared.load_settings().get("theme") == "dark"
+    # 屏幕小或缩放大时缩小窗口，放在鼠标所在的屏幕中间
     window = webview.create_window(
-        title, html=render_page(page), js_api=api,
-        width=size[0], height=size[1], min_size=(min(620, size[0]), 480),
+        title, html=render_page(page), js_api=api, **place_window(size, (min(MIN_WIDTH, size[0]), MIN_HEIGHT)),
         background_color="#000000" if dark else "#f5f5f7")
     api._window = window
-    webview.start(gui="edgechromium")
+    try:
+        webview.start(gui="edgechromium")
+    finally:
+        api._shutdown()
 
 
 if __name__ == "__main__":

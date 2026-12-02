@@ -27,7 +27,7 @@ p{margin:0}svg{flex:none}
 .nav.on{background:var(--blue);color:#fff}.nav.on svg{color:#fff}
 .nav .dot{margin-left:auto;font-size:11px;min-width:18px;text-align:center;padding:0 5px;border-radius:9px;background:var(--fill);color:var(--muted);font-variant-numeric:tabular-nums}
 .nav.on .dot{background:#ffffff38;color:#fff}
-.main{overflow:auto;overscroll-behavior:contain;min-width:0;position:relative}
+.main{overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;min-width:0;position:relative}
 .top{max-width:720px;margin:0 auto;padding:14px 22px 0}
 .top:empty{display:none}
 .page{max-width:720px;margin:0 auto;padding:26px 28px 40px;display:flex;flex-direction:column;gap:18px}
@@ -164,7 +164,27 @@ p{margin:0}svg{flex:none}
 .toast{position:fixed;left:50%;bottom:22px;z-index:30;padding:9px 16px;border-radius:20px;background:var(--text);color:var(--bg);font-size:13px;transform:translate(-50%,20px);opacity:0;pointer-events:none;transition:transform .4s var(--ease),opacity .25s;max-width:calc(100% - 32px);text-align:center}
 .toast.show{transform:translate(-50%,0);opacity:1}
 
-@media (max-width:700px){.shell{grid-template-columns:1fr;grid-template-rows:auto 1fr}.side{flex-direction:row;align-items:center;overflow-x:auto;border-right:0;border-bottom:1px solid var(--hair);padding:8px 10px}.brand{display:none}.nav{white-space:nowrap}.page{padding:18px 16px 32px}}
+/* 窗口窄（屏幕分辨率低、系统缩放大，或者用户把窗口拖小）：侧栏只留图标，鼠标停上去显示名字；内容区跟着收紧。
+   内容都按窗口宽度换行，只上下滚动，不出现左右滚动条 */
+@media (max-width:820px){
+  .shell{grid-template-columns:60px 1fr}
+  .side{padding:14px 8px;align-items:center}
+  .brand{display:none}
+  .nav{width:40px;height:36px;justify-content:center;padding:0;position:relative}
+  .nav>span:not(.dot){display:none}
+  .nav .dot{position:absolute;top:1px;right:-3px;min-width:16px;padding:0 4px;font-size:10px;line-height:16px}
+  .top{padding:12px 16px 0}
+  .page{padding:20px 18px 32px;gap:16px}
+  h1{font-size:28px}h2{font-size:22px}
+}
+@media (max-width:600px){
+  .page{padding:16px 14px 28px}
+  h1{font-size:24px}
+  .pad{padding:16px}
+  .tiles{grid-template-columns:1fr}
+}
+/* 窗口矮：浮层少留点边 */
+@media (max-height:560px){.scrim{padding:8px}.sheet{max-height:calc(100vh - 16px)}.page{padding-top:14px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
 /* 工具页面里常用的几样 */

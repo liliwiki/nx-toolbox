@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import logging
 import threading
 
-logger = logging.getLogger(__name__)
+from nxhost import errors
 
 
 class Cancelled(Exception):
@@ -33,8 +32,8 @@ class Job:
         except Cancelled:
             self._update(cancelled=True)
         except Exception as exc:  # 任何失败都要让页面知道，不能让线程悄悄死掉
-            logger.exception("任务失败")
-            self._update(error=str(exc) or type(exc).__name__)
+            # 原始报错写进日志，页面上显示看得懂的话
+            self._update(error=errors.report(exc, f"任务失败：{self._state['title']}"))
         finally:
             self._update(running=False)
 

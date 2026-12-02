@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0-preview.2] - 2026-12-02
+
+### Added
+
+- Card migration tool: moves an old card to a new one on the computer. The new card only needs room for what the old card uses. Supports Android and Linux partitions and dual emuMMC, can grow or shrink emuMMC, and can go through the computer when there is only one card reader.
+- Repartition a single card: resize emuMMC and remove emuMMC, Android or Linux partitions. The whole card is first saved to the computer and verified, then written back with the new layout.
+- Swap: the page recalculates on its own after installing firmware, restoring a snapshot, or changing files on the card from the computer.
+- On PCs without WebView2, such as Windows 10 LTSC, the toolbox explains what is missing and opens Microsoft's download page instead of showing a blank window.
+
+### Changed
+
+- Swap: only removable cards are detected. Computer drives and locations containing system or user folders are refused; on a location that is not a removable card, only blacklisted items inside the Atmosphère folders are removed.
+- Swap: every run first confirms the location and how many files will be removed and installed, and does not start if the card changed after confirming.
+- Swap: game packages (nsp, nsz, xci, xcz), emulator ROMs, videos and music anywhere on the card are kept by default.
+- Swap: whitelisted items are kept only when they are in use — save tools without saves, emulators without ROMs, empty folders, boot entries without Android, old sysmodules, forwarders and media bundled with plugins are removed. Usefulness follows each tool's real folder layout. A moved JKSV backup folder, the emuMMC folders named in emummc.ini (including SX OS's Emutendo and sxos/emunand), and Dusklight saves and themes are kept.
+- Swap: a downloaded package or firmware is kept when installing fails or is stopped, so retrying skips the download. It is downloaded again only if the file on the server changed, and deleted after a successful install, when the window closes, or on the next start if the program did not exit cleanly. Downloaded firmware no longer goes into the local firmware list.
+- Swap: wording follows what is actually happening — installing onto a card without Atmosphère, updating, reinstalling the same version, or cleaning only. "Remove" and snapshot wording only appear when something will be removed or overwritten.
+- Swap: deleting a local firmware or a single snapshot asks for confirmation, like deleting all snapshots already did.
+- Error messages are written for users: network, server, and file errors (connection refused, timeout, 404, card removed, disk full, write-protected card, damaged archive, and so on) say what went wrong and what to do, instead of showing the raw system error. The raw error and its traceback go to `%LOCALAPPDATA%\NXToolbox\v2\logs\error.log`.
+- Windows fit the screen: a window that would not fit the work area (low resolution or high display scaling) opens smaller, centered on the screen under the mouse. In a narrow window the sidebar shrinks to icons and content wraps to the window's width.
+- Swap: the backend is reorganized by job — card, package source (listing, download cache, extraction), plan, and execution — and the page is split into a few files. A page can reference stylesheets and scripts in its own folder; the host inlines them.
+
+### Fixed
+
+- Swap: a computer data drive with a Nintendo or emuMMC folder at its root was treated as a card, and everything not whitelisted on it was removed.
+- Swap: game mods in `exefs_patches` and `nro_patches` are told apart from the package's system patches by Build ID and kept, even when the package blacklists the whole patch folder. Single-file `romfs.bin` mods are kept, only `cheats/<Build ID>.txt` counts as cheats, and `atmosphere/saves` and `hosts` are no longer removed.
+- Swap: a truncated download is reported as an error instead of being treated as complete.
+- Swap: no empty snapshot is created when nothing on the card would be removed or overwritten.
+
 ## [2.0.0-preview.1] - 2026-10-13
 
 A rewrite. Preview release.
@@ -43,6 +72,7 @@ A rewrite. Preview release.
 - Separate English and Simplified Chinese project documentation.
 - Contribution guidelines, security policy, Issue templates, and Pull Request template.
 
-[Unreleased]: https://github.com/Lili679280/nx-toolbox/compare/v2.0.0-preview.1...v2
-[2.0.0-preview.1]: https://github.com/Lili679280/nx-toolbox/releases/tag/v2.0.0-preview.1
-[1.0.0]: https://github.com/Lili679280/nx-toolbox/releases/tag/v1.0.0
+[Unreleased]: https://github.com/liliwiki/nx-toolbox/compare/v2.0.0-preview.2...v2
+[2.0.0-preview.2]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.2
+[2.0.0-preview.1]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.1
+[1.0.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v1.0.0
