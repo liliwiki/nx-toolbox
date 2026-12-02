@@ -59,8 +59,8 @@ async function resizeEnded(state) {
 function rDone(pg) {
   const d = S.R.d, saved = S.stage && S.stage.saved;
   pg.innerHTML = `${OK_MARK}<div><h1>调整好了</h1><p class="lead" style="margin-top:6px">${ejectText(d, '这张卡')}确认没问题之前，先别删电脑上存的那份。</p></div>
-    <div class="card"><dl class="kv"><dt>存储卡</dt><dd>${esc(d.name)} · ${gb(d.size)} · ${esc(d.letter.replace('\\', ''))}</dd><dt>文件</dt><dd>${fmt(d.files)} 个，${gb(d.bytes)}，都核对过</dd>
-      ${d.parts ? `<dt>分区</dt><dd>${d.parts} 个，已核对</dd>` : ''}${d.resized ? `<dt>调整了大小</dt><dd>${d.resized} 个虚拟系统，内容核对过</dd>` : ''}
+    <div class="card"><dl class="kv"><dt>存储卡</dt><dd>${esc(d.name)} · ${gb(d.size)} · ${esc(d.letter.replace('\\', ''))}</dd><dt>文件</dt><dd>${fmt(d.files)} 个，${gb(d.bytes)}${d.verified ? '，都核对过' : ''}</dd>
+      ${d.parts ? `<dt>分区</dt><dd>${d.parts} 个，已核对</dd>` : ''}${d.resized ? `<dt>调整了大小</dt><dd>${d.resized} 个虚拟系统，${d.verified ? '内容核对过' : '检查过文件夹结构'}</dd>` : ''}
       ${d.deleted ? `<dt>删掉的分区</dt><dd>${d.deleted} 个${d.emu_disabled ? '，虚拟系统已改成不启用' : ''}</dd>` : ''}<dt>放文件的空间</dt><dd>${gb(d.fat_bytes)}</dd></dl></div>
     ${saved ? `<div class="card"><div class="li"><div><strong>电脑上还存着调整前的内容</strong><span class="d">占 ${gb(saved.copy_bytes)}。确认卡没问题之后可以删掉。</span></div><button class="btn" id="drop3">删除</button></div></div>` : ''}
     <div class="row"><button class="btn pri big" id="fin">完成</button></div>`;

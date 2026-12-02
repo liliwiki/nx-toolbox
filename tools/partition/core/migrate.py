@@ -935,5 +935,5 @@ def write(job, source, target_number: int, target_size: int, verify: bool, sizes
     return {"letter": letter, "files": count, "bytes": files["bytes"], "parts": sum(1 for m in plan.moves if m.new_size), "changed": changed,
             "resized": sum(1 for m in plan.moves if m.new_size and m.new_size != m.old.size) + len(file_sizes),
             "deleted": sum(1 for m in plan.moves if not m.new_size), "emu_disabled": bool(disabled),
-            "ejected": ejected, "eject_message": eject_message,
+            "ejected": ejected, "eject_message": eject_message, "verified": verify,
             "fat_bytes": plan.fat.size * SECTOR, "name": target["name"], "size": target["size"]}
