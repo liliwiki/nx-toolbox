@@ -18,7 +18,7 @@ async function rOpen(card) {
   Object.assign(S.R, { phase: 'edit', info, t }); draw();
 }
 function rEdit(pg) {
-  const { info: i, t } = S.R, st = t.stage, enough = st.free > i.copy_bytes + 128 * 1048576;
+  const { info: i, t } = S.R, st = t.stage, enough = stageOk(i, st);
   const changed = Object.keys(S.R.sizes).length > 0, delta = t.fat_bytes - i.fat_bytes;
   const list = partsList(t, S.R.sizes, async sizes => {
     const r = await api.resize_check(S.R.number, sizes);
@@ -32,7 +32,7 @@ function rEdit(pg) {
       <p class="small muted">${changed ? `放文件的空间${delta >= 0 ? '多出' : '减少'} ${gb(Math.abs(delta))}。` : '还没有改动。在下面调整虚拟系统的大小，或者删掉不要的分区。'}</p></div>
     ${t.parts.length ? list.html : '<div class="card box"><p class="muted">这张卡上只有放文件的空间，没有可以调整的分区。</p></div>'}
     <div class="sec">先存到电脑</div>
-    <div class="card"><div class="li"><div><strong>需要 ${gb(i.copy_bytes)}，这个位置还剩 ${gb(st.free)}</strong><span class="d mono">${esc(st.dir)}</span>${enough ? '' : '<span class="d" style="color:var(--red)">空间不够，请换一个位置</span>'}</div><button class="btn" id="chdir">更改…</button></div></div>
+    <div class="card"><div class="li"><div><strong>需要 ${gb(stageNeed(i, st))}，这个位置还剩 ${gb(st.free)}</strong><span class="d mono">${esc(st.dir)}</span>${stageWarn(i, st)}</div><button class="btn" id="chdir">更改…</button></div></div>
     <div class="warn">${ic('lock', 18)}<div><b>这张卡会被清空，再按新的分区重建。</b>开始前会把整张卡完整存到电脑并核对一遍；中途出了问题，内容也都还在电脑上。</div></div>
     <div class="row"><button class="btn pri big" id="go" ${changed && enough ? '' : 'disabled'}>开始调整</button><span class="small faint">${changed ? '' : '先在上面做些改动'}</span></div>`;
   list.bind(pg);
@@ -58,7 +58,7 @@ async function resizeEnded(state) {
 }
 function rDone(pg) {
   const d = S.R.d, saved = S.stage && S.stage.saved;
-  pg.innerHTML = `${OK_MARK}<div><h1>调整好了</h1><p class="lead" style="margin-top:6px">把卡插回 Switch 就能用。确认没问题之前，先别删电脑上存的那份。</p></div>
+  pg.innerHTML = `${OK_MARK}<div><h1>调整好了</h1><p class="lead" style="margin-top:6px">${ejectText(d, '这张卡')}确认没问题之前，先别删电脑上存的那份。</p></div>
     <div class="card"><dl class="kv"><dt>存储卡</dt><dd>${esc(d.name)} · ${gb(d.size)} · ${esc(d.letter.replace('\\', ''))}</dd><dt>文件</dt><dd>${fmt(d.files)} 个，${gb(d.bytes)}，都核对过</dd>
       ${d.parts ? `<dt>分区</dt><dd>${d.parts} 个，已核对</dd>` : ''}${d.resized ? `<dt>调整了大小</dt><dd>${d.resized} 个虚拟系统，内容核对过</dd>` : ''}
       ${d.deleted ? `<dt>删掉的分区</dt><dd>${d.deleted} 个${d.emu_disabled ? '，虚拟系统已改成不启用' : ''}</dd>` : ''}<dt>放文件的空间</dt><dd>${gb(d.fat_bytes)}</dd></dl></div>

@@ -5,15 +5,26 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import time
 from contextlib import contextmanager
+from ctypes import wintypes
 
 from core.clone import FileDevice
 from nxsdk import cards
 from nxsdk.cards import BUS_VIRTUAL, disk_path, volume_serial, volumes  # noqa: F401  （换卡的其他代码和测试从这里取）
 
 VOLUME_WAIT_SECONDS = 30
+EJECT_TRIES = 10
+FILE_SUPPORTS_SPARSE_FILES = 0x40
+
+_k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_k32.FlushFileBuffers.argtypes = [wintypes.HANDLE]
+_k32.GetVolumePathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+_k32.GetVolumeInformationW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                       ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
+                                       wintypes.DWORD]
 _IOCTL_DISK_UPDATE_PROPERTIES = 0x70140
 _LOCK_TRIES = 10
 
@@ -79,3 +90,70 @@ def wait_for_volume(number: int, offset: int, seconds: float = VOLUME_WAIT_SECON
                     return volume["letter"]
         time.sleep(0.5)
     return None
+
+
+# ---- 写完之后：确保数据真的在卡上 ----
+
+def _volume_device(letter: str) -> str:
+    return "\\\\.\\" + os.path.splitdrive(letter)[0]
+
+
+def flush_volume(letter: str) -> bool:
+    """把这个卷还留在电脑缓存里的数据全部写到卡上。"""
+    handle = cards.open_device(_volume_device(letter), cards.GENERIC_READ | cards.GENERIC_WRITE)
+    if not handle:
+        return False
+    try:
+        return bool(_k32.FlushFileBuffers(handle))
+    finally:
+        cards.close(handle)
+
+
+def remount(letter: str, serial: int, seconds: float = VOLUME_WAIT_SECONDS) -> None:
+    """先把缓存写到卡上，再让 Windows 卸下这个卷，缓存跟着清掉；下次访问时 Windows 自动重新挂上。
+    之后再读到的就是卡上真正的内容，核对才有意义（不然读到的可能还是刚写进内存缓存的那份）。"""
+    if not flush_volume(letter):
+        raise DiskError("没法把数据写到新卡上，卡可能被拔掉了")
+    handle = cards.open_device(_volume_device(letter), cards.GENERIC_READ | cards.GENERIC_WRITE)
+    if not handle:
+        raise DiskError("打不开新卡，卡可能被拔掉了")
+    try:
+        for _ in range(_LOCK_TRIES):                  # 锁不住（比如资源管理器正开着它）也照样卸下：数据刚写完、已经写到卡上了
+            if cards.ioctl(handle, cards.FSCTL_LOCK_VOLUME) is not None:
+                break
+            time.sleep(0.3)
+        cards.ioctl(handle, cards.FSCTL_DISMOUNT_VOLUME)
+    finally:
+        cards.close(handle)
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if os.path.isdir(letter) and volume_serial(letter) == serial:
+            return
+        time.sleep(0.5)
+    raise DiskError("新卡重新挂上来的时候出了问题。把新卡拔下来重新插上，再重新开始一次")
+
+
+def eject(letter: str) -> tuple[bool, str]:
+    """写完缓存再弹出。有程序正开着它时多试几次。"""
+    flush_volume(letter)
+    message = ""
+    for _ in range(EJECT_TRIES):
+        ok, message = cards.eject(letter)
+        if ok:
+            return True, message
+        time.sleep(0.5)
+    return False, message
+
+
+def folder_volume(folder) -> dict:
+    """文件夹所在的盘：根目录、文件系统（NTFS、exFAT、FAT32……）、能不能放稀疏文件。文件夹还不存在也行。"""
+    probe = os.path.abspath(folder)
+    while not os.path.exists(probe) and os.path.dirname(probe) != probe:
+        probe = os.path.dirname(probe)
+    root = ctypes.create_unicode_buffer(261)
+    if not _k32.GetVolumePathNameW(probe, root, 261):
+        return {"root": "", "fs": "", "sparse": False}
+    flags, fs = wintypes.DWORD(0), ctypes.create_unicode_buffer(261)
+    if not _k32.GetVolumeInformationW(root.value, None, 0, None, None, ctypes.byref(flags), fs, 261):
+        return {"root": root.value, "fs": "", "sparse": False}
+    return {"root": root.value, "fs": fs.value, "sparse": bool(flags.value & FILE_SUPPORTS_SPARSE_FILES)}

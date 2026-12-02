@@ -60,7 +60,9 @@ class Api(BaseApi):
         probe = folder
         while not probe.exists() and probe != probe.parent:
             probe = probe.parent
-        return {"dir": str(folder), "free": shutil.disk_usage(probe).free, "saved": migrate.stage_summary(folder)}
+        volume = disk.folder_volume(folder)
+        return {"dir": str(folder), "free": shutil.disk_usage(probe).free, "saved": migrate.stage_summary(folder),
+                "sparse": volume["sparse"], "problem": migrate.stage_problem(folder) or ""}
 
     def pick_stage_dir(self) -> dict:
         if self._window is None:
@@ -134,6 +136,9 @@ class Api(BaseApi):
         if summary.get("error"):
             return summary
         folder = self._stage_dir()
+        problem = migrate.stage_problem(folder)
+        if problem:
+            return {"error": problem}
 
         def work(job: Job) -> dict:
             result = migrate.save(job, int(number), folder)
@@ -209,8 +214,11 @@ class Api(BaseApi):
         if summary.get("letter") and str(folder).lower().startswith(summary["letter"].lower()):
             return {"error": "电脑上存放的位置在这张卡上，请在设置里换到电脑硬盘上的文件夹"}
         stage = checked["stage"]
-        if stage["free"] < summary["copy_bytes"] + migrate.FAT_SLACK:
-            return {"error": f"电脑上的空间不够：先存这张卡需要 {summary['copy_bytes'] / 1073741824:.1f} GB，还剩 {stage['free'] / 1073741824:.1f} GB"}
+        if stage["problem"]:
+            return {"error": stage["problem"]}
+        need = migrate.stage_need(summary, folder)
+        if stage["free"] < need + migrate.FAT_SLACK:
+            return {"error": f"电脑上的空间不够：先存这张卡需要 {need / 1073741824:.1f} GB，还剩 {stage['free'] / 1073741824:.1f} GB"}
         verify = bool(self._settings()["verify"])
         steps = migrate.save_steps(summary, True) + migrate.write_steps(summary, verify, sizes, same=True)
 

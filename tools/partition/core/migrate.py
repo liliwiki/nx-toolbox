@@ -25,6 +25,7 @@ CLUSTER = fat32.CLUSTER_BYTES
 FAT_SLACK = 64 * 1024 * 1024          # 给 FAT 表和对齐留的余量
 FAT_OVERHEAD = 1.002
 COPY_CHUNK = 4 * 1024 * 1024
+RANGE_MERGE = 1024 * 1024             # 只复制有内容的部分时，两段之间空得不到 1 MB 就连着复制，少来回跳
 MANIFEST = "manifest.json"
 FILES_DIR = "files"
 _KEEP_ATTRS = 0x1 | 0x2 | 0x4 | 0x20  # 只读、隐藏、系统、存档
@@ -123,26 +124,29 @@ def copy_tree(job, source: Path, target: Path, total: int, digests: dict | None,
     return count
 
 
-def verify_tree(job, root: Path, digests: dict, total: int, start: float = 0.0, share: float = 1.0) -> None:
-    """start、share：这一步的进度从哪里开始、占多少，前面还有别的要核对时用。"""
+def verify_tree(job, root: Path, digests: dict, total: int, start: float = 0.0, share: float = 1.0, where: str = "新卡") -> None:
+    """不走 Windows 的缓存把每个文件再读一遍，和复制时记下的校验值比。
+    start、share：这一步的进度从哪里开始、占多少，前面还有别的要核对时用。"""
     done = 0
     for index, (rel, expected) in enumerate(digests.items()):
         digest = hashlib.blake2b(digest_size=16)
         try:
-            with open(root / rel, "rb") as reader:
+            with clone.UncachedFile(str(root / rel)) as reader:
+                position = 0
                 while True:
                     job.check()
-                    data = reader.read(COPY_CHUNK)
+                    data = reader.read_at(position, COPY_CHUNK)
                     if not data:
                         break
+                    position += len(data)
                     digest.update(data)
                     done += len(data)
                     job.progress(start + share * (done / total if total else 1.0), _amount(done, total), rel,
                                  _nth(index, len(digests), "个文件"))
         except OSError as exc:
-            raise MigrateError(f"核对时读不出 {rel}，新卡可能有问题") from exc
+            raise MigrateError(f"核对时读不出 {rel}，{where}可能有问题") from exc
         if digest.hexdigest() != expected:
-            raise MigrateError(f"{rel} 写到新卡之后内容对不上，新卡或读卡器可能有问题")
+            raise MigrateError(f"{rel} 写到{where}之后内容对不上，{where}或读卡器可能有问题")
     job.note(f"{len(digests):,} 个文件都一致")
 
 
@@ -187,14 +191,17 @@ def _copy_lengths(card: Card) -> list[int]:
     return [used.get(p, p.size) for p in card.extras]
 
 
-def _summary(card: Card, files: dict, root: Path | None) -> dict:
+def _summary(card: Card, files: dict, root: Path | None, stored: list[int] | None = None) -> dict:
+    """stored：每个分区存到电脑时真正要存的字节数（虚拟系统只存有内容的部分），不给就是整个分区。
+    copy_bytes 是存到电脑最少要占的空间（能放稀疏文件时），full_bytes 是不能放稀疏文件时要占的。"""
     lengths = _copy_lengths(card)
     extras = [{"kind": card.kind(p), "name": p.name, "bytes": p.size * SECTOR, "used": n * SECTOR}
               for p, n in zip(card.extras, lengths)]
     kinds = emucfg.kinds(root) if root else {"raw": [], "file": []}
+    full = files["bytes"] + sum(lengths) * SECTOR
     return {"files": files, "extras": extras, "emu_file": kinds["file"], "emu_raw": len(card.emummcs),
             "fat_bytes": card.fat.size * SECTOR,
-            "copy_bytes": files["bytes"] + sum(lengths) * SECTOR,
+            "copy_bytes": (files["bytes"] + sum(stored)) if stored is not None else full, "full_bytes": full,
             "min_bytes": (ALIGN_SECTORS + layout.span_sectors(card) + MB_SECTORS) * SECTOR + files["need"]}
 
 
@@ -336,8 +343,9 @@ def inspect(number: int) -> dict:
     info = _find_disk(number)
     source = DiskSource(number)
     try:
+        stored = [sum(size for _, size in r) for r in _save_ranges(source, source.card)]
         return {"number": number, "name": info["name"], "size": info["size"], "letter": str(source.root),
-                **_summary(source.card, measure(source.root), source.root),
+                **_summary(source.card, measure(source.root), source.root, stored),
                 "parts": groups(source.card, emu_details(source), file_emu_details(source.root))}
     finally:
         source.close()
@@ -396,8 +404,11 @@ def stage_summary(folder: Path) -> dict | None:
     if not manifest or not manifest.get("complete"):
         return None
     card = _card_from_json(manifest["card"])
-    return {"name": manifest["name"], "size": manifest["size"], "saved_at": manifest["saved_at"],
-            **_summary(card, manifest["files"], Path(folder) / FILES_DIR),
+    summary = _summary(card, manifest["files"], Path(folder) / FILES_DIR,
+                       [sum(size for _, size in stored_ranges(card, i, manifest)) for i in range(len(card.extras))])
+    if not disk.folder_volume(folder)["sparse"]:
+        summary["copy_bytes"] = summary["full_bytes"]          # 存在不能放稀疏文件的盘上，占满了整个分区的大小
+    return {"name": manifest["name"], "size": manifest["size"], "saved_at": manifest["saved_at"], **summary,
             "parts": groups(card, manifest.get("raw_details", manifest.get("emus", [])), manifest.get("file_details", []))}
 
 
@@ -413,28 +424,65 @@ def save_steps(summary: dict, verify: bool = False) -> list[str]:
     return ([STEP_SAVE_PARTS] if summary["extras"] else []) + [STEP_SAVE_FILES] + ([STEP_SAVE_VERIFY] if verify else [])
 
 
+def stage_problem(folder: Path) -> str | None:
+    """这个位置能不能用来存旧卡。FAT32 放不下 4 GB 以上的文件，分区文件一般都比这大。"""
+    fs = disk.folder_volume(folder)["fs"].upper()
+    if fs in ("FAT32", "FAT"):
+        return "这个位置所在的盘是 FAT32 格式，放不下超过 4 GB 的文件。请换到电脑硬盘上，或者 NTFS、exFAT 格式的盘上"
+    return None
+
+
+def stage_need(summary: dict, folder: Path) -> int:
+    """存这张卡要占电脑多少空间。能放稀疏文件的盘（NTFS）只占有内容的部分，不能的要占满整个分区。"""
+    sparse = disk.folder_volume(folder)["sparse"]
+    return summary["copy_bytes"] if sparse else summary["full_bytes"]
+
+
+def _save_ranges(source, card: Card) -> list[list[tuple[int, int]]]:
+    """每个分区要存的几段：分区式虚拟系统读得了 USER 就只存有内容的部分，其他的整个存。"""
+    out = []
+    for index, length in enumerate(_copy_lengths(card)):
+        ranges = [(0, length * SECTOR)]
+        if card.kind(card.extras[index]) == "emummc":
+            try:
+                ranges = used_ranges(source, index, length)
+            except userfs.UserError:
+                pass
+        out.append(ranges)
+    return out
+
+
 def save(job, number: int, folder: Path, verify: bool = False) -> dict:
-    """把旧卡存到电脑。verify 时存完把电脑上的每个分区和文件再读一遍，和卡上读到的比对；
-    单卡调整之后要清空这张卡，存下来的必须是对的。"""
+    """把旧卡存到电脑。verify 时存完把电脑上的每个分区和文件不走缓存再读一遍，和卡上读到的比对；
+    单卡调整之后要清空这张卡，存下来的必须是对的。
+    分区存成和分区一样大的文件，分区式虚拟系统只写有内容的部分，空的地方在 NTFS 上不占空间（稀疏文件）。"""
     folder = Path(folder)
     if folder.exists() and any(folder.iterdir()) and not (folder / MANIFEST).is_file():
         raise MigrateError("存放的文件夹里已经有别的东西了，请换一个空文件夹")
+    problem = stage_problem(folder)
+    if problem:
+        raise MigrateError(problem)
     shutil.rmtree(folder, ignore_errors=True)
     source = DiskSource(number)
     try:
         files = measure(source.root)
         lengths = _copy_lengths(source.card)
-        need = files["bytes"] + sum(lengths) * SECTOR
+        ranges = _save_ranges(source, source.card)
+        stored = [sum(size for _, size in r) for r in ranges]
+        sparse = disk.folder_volume(folder)["sparse"]
+        need = files["bytes"] + (sum(stored) if sparse else sum(lengths) * SECTOR)
         folder.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(folder).free
         if free < need + FAT_SLACK:
             raise MigrateError(f"电脑上这个位置只剩 {free / 1073741824:.1f} GB，存旧卡需要 {need / 1073741824:.1f} GB")
-        manifest = {"version": 1, "complete": False, "name": source.name, "size": _find_disk(number)["size"],
+        manifest = {"version": 2, "complete": False, "name": source.name, "size": _find_disk(number)["size"],
                     "saved_at": time.time(), "card": _card_to_json(source.card), "files": files,
-                    "raw_details": emu_details(source), "file_details": file_emu_details(source.root)}
+                    "raw_details": emu_details(source), "file_details": file_emu_details(source.root),
+                    "ranges": [[list(r) for r in part] for part in ranges], "digests": []}
         (folder / MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
-        total = sum(lengths) * SECTOR
+        total = max(1, sum(stored))
         done = 0
+        kinds = [source.card.kind(p) for p in source.card.extras]
         if lengths:
             job.step(STEP_SAVE_PARTS)
         for index, length in enumerate(lengths):
@@ -442,47 +490,44 @@ def save(job, number: int, folder: Path, verify: bool = False) -> dict:
             path.write_bytes(b"")
             target = clone.FileDevice(str(path), writable=True, size=0)
             device, offset = source.open_part(index)
+            partial = stored[index] < length * SECTOR
 
-            label = _part_label([source.card.kind(p) for p in source.card.extras], index)
-
-            def tick(count, base=done, label=label, size=length * SECTOR, index=index):
+            def tick(part, count, size, base=done, label=f"{_part_label(kinds, index)} · {_gb(length * SECTOR)}", index=index,
+                     how="只存有内容的部分" if partial else "复制到电脑"):
                 job.check()
-                job.progress((base + count) / total, _amount(count, size), f"{label} · {_gb(size)}",
-                             f"第 {index + 1} / {len(lengths)} 个分区 · 复制到电脑")
+                job.progress((base + part * stored[index]) / total, _amount(count, size), label,
+                             f"第 {index + 1} / {len(lengths)} 个分区 · {how}")
 
             try:
-                digest = clone.copy(device, offset, target, 0, length * SECTOR, tick)
+                clone.make_sparse(target, length * SECTOR)
+                digests = copy_ranges(device, offset, target, 0, ranges[index], tick)
             finally:
                 target.close()
-            manifest.setdefault("digests", []).append(digest)
-            done += length * SECTOR
+            manifest["digests"].append(digests)
+            done += stored[index]
         if lengths:
-            job.note(f"{len(lengths)} 个分区，{_gb(total)}")
+            skipped = sum(lengths) * SECTOR - sum(stored)
+            job.note(f"{len(lengths)} 个分区，{_gb(sum(stored))}" + (f"（空着的 {_gb(skipped)} 没有存）" if skipped >= MB_SECTORS * SECTOR else ""))
         job.step(STEP_SAVE_FILES)
         digests = {} if verify else None
         copy_tree(job, source.root, folder / FILES_DIR, files["bytes"], digests, files["files"])
         if verify:
             job.step(STEP_SAVE_VERIFY)
-            check_total = total + files["bytes"]
+            check_total = sum(stored) + files["bytes"]
             checked = 0
-            for index, length in enumerate(lengths):
-                size = length * SECTOR
-                device = clone.FileDevice(str(folder / f"part_{index}.bin"))
-
-                def tick(count, base=checked, index=index, size=size):
+            for index in range(len(lengths)):
+                def tick(part, count, size, base=checked, index=index):
                     job.check()
-                    job.progress((base + count) / check_total, _amount(count, size), f"part_{index}.bin",
+                    job.progress((base + part * stored[index]) / max(1, check_total), _amount(count, size), f"part_{index}.bin",
                                  f"第 {index + 1} / {len(lengths)} 个分区")
 
-                try:
-                    same = clone.checksum(device, 0, size, tick) == manifest["digests"][index]
-                finally:
-                    device.close()
+                with clone.UncachedFile(str(folder / f"part_{index}.bin")) as device:
+                    same = check_ranges(device, 0, ranges[index], manifest["digests"][index], tick)
                 if not same:
                     raise MigrateError("存到电脑上的分区和卡上的对不上，电脑的硬盘或读卡器可能有问题")
-                checked += size
+                checked += stored[index]
             verify_tree(job, folder / FILES_DIR, digests, files["bytes"], checked / check_total if check_total else 0,
-                        files["bytes"] / check_total if check_total else 1)
+                        files["bytes"] / check_total if check_total else 1, where="电脑")
             job.note("存到电脑的内容都一致")
         manifest["complete"] = True
         (folder / MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
@@ -582,12 +627,99 @@ def write_steps(summary: dict, verify: bool, sizes: dict | None = None, same: bo
             + ([STEP_FILE_EMU] if files else []) + ([STEP_VERIFY] if verify else []) + [STEP_FINISH])
 
 
+def used_ranges(source, index: int, length: int) -> list[tuple[int, int]]:
+    """分区式虚拟系统里真正有内容的几段：(从分区开头算的字节位置, 长度)，按位置排好、相近的合并。
+
+    USER 之前的全部（保护区、BOOT0/1、分区表、PRODINFO 到 SYSTEM）、USER 的保留区和 FAT 表、用着的簇、
+    镜像末尾的备份分区表。USER 里的空簇不复制：文件系统不会去读空簇，新卡上那里原来是什么都没关系。
+    读不了 USER（没有 prod.keys、密钥不对、格式不认识）时抛 UserError，这时只能整个复制。"""
+    _, _, inner, nand, _, _, fat = _open_user(source, index)
+    image = (inner + BOOT_SECTORS) * SECTOR
+    user = image + nand.user_start * SECTOR
+    ranges = [(0, user + fat.data_start * SECTOR)]
+    first = last = None
+    for cluster in fat.used():
+        if last is not None and cluster == last + 1:
+            last = cluster
+            continue
+        if first is not None:
+            ranges.append((user + fat.offset(first), (last - first + 1) * fat.cluster_bytes))
+        first = last = cluster
+    if first is not None:
+        ranges.append((user + fat.offset(first), (last - first + 1) * fat.cluster_bytes))
+    ranges.append((image + (nand.sectors - userfs.GPT_SECTORS) * SECTOR, userfs.GPT_SECTORS * SECTOR))
+    limit = length * SECTOR
+    merged: list[list[int]] = []
+    for start, size in sorted(ranges):
+        end = min(start + size, limit)
+        if end <= start:
+            continue
+        if merged and start - merged[-1][1] <= RANGE_MERGE:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(start, end - start) for start, end in merged]
+
+
+def copy_ranges(reader, offset: int, target, target_offset: int, ranges: list[tuple[int, int]], tick) -> list[str]:
+    """把几段从来源复制到目标上同样的相对位置，返回每段的校验值。tick(0~1, 已完成字节, 总字节)。"""
+    total = max(1, sum(size for _, size in ranges))
+    digests, done = [], 0
+    for start, size in ranges:
+        digests.append(clone.copy(reader, offset + start, target, target_offset + start, size,
+                                  lambda count, base=done: tick((base + count) / total, base + count, total), flush=False))
+        done += size
+    target.flush()
+    return digests
+
+
+def check_ranges(device, offset: int, ranges: list[tuple[int, int]], digests: list[str], tick) -> bool:
+    """把这几段再读一遍，和复制时记下的校验值比。device 要能读到盘上真正的内容（磁盘本身，或者不走缓存的文件）。"""
+    total = max(1, sum(size for _, size in ranges))
+    done = 0
+    for (start, size), digest in zip(ranges, digests):
+        if clone.checksum(device, offset + start, size, lambda count, base=done: tick((base + count) / total, base + count, total)) != digest:
+            return False
+        done += size
+    return True
+
+
+def stored_ranges(card: Card, index: int, saved: dict | None = None) -> list[tuple[int, int]]:
+    """存在电脑上的第 index 个分区里有内容的几段。旧版本存的没记这个，那时是整个存的。"""
+    ranges = (saved or {}).get("ranges")
+    if ranges and index < len(ranges):
+        return [tuple(r) for r in ranges[index]]
+    return [(0, _copy_lengths(card)[index] * SECTOR)]
+
+
+def _check_copied_user(source, index: int, device, target: int, progress, check) -> None:
+    """只搬了有内容的部分之后，在新卡上把 USER 从根目录走一遍：每个文件和文件夹都要完整。
+    逐字节的核对已经做过，这里防的是漏搬（比如有内容的簇没算进去）。"""
+    _, _, inner, nand, xts, _, fat = _open_user(source, index)
+    new = userfs.Plain(device, target + (inner + BOOT_SECTORS + nand.user_start) * SECTOR, xts)
+    try:
+        userfs.verify(fat, new, userfs.Resize(fat.total, fat.fat_sectors, fat.clusters, {}), None, progress, check)
+    except userfs.UserError as exc:
+        raise MigrateError(f"虚拟系统写到新卡之后检查不通过：{exc}") from exc
+
+
 def write_partitions(job, source, plan, device, verify: bool) -> None:
-    """把 FAT32 后面的分区写到新卡上：大小没变的原样搬，变了的重建里面的 USER，删掉的跳过。写完都读回来核对。"""
+    """把 FAT32 后面的分区写到新卡上：大小没变的原样搬（虚拟系统只搬有内容的部分），变了的重建里面的 USER，
+    删掉的跳过。写完都读回来核对。"""
     kinds = [m.kind for m in plan.moves]
     order = [i for i, m in enumerate(plan.moves) if m.new_size]
     count = len(order)
-    weights = {i: (plan.moves[i].length if plan.moves[i].new_size == plan.moves[i].old.size else plan.moves[i].new_size) for i in order}
+    # 大小没变的虚拟系统：读得了 USER 就只搬有内容的几段，读不了（比如没有 prod.keys）就整个搬
+    ranges = {i: [(0, plan.moves[i].length * SECTOR)] for i in order if plan.moves[i].new_size == plan.moves[i].old.size}
+    sparse = set()
+    for i in ranges:
+        if plan.moves[i].kind == "emummc":
+            try:
+                ranges[i] = used_ranges(source, i, plan.moves[i].length)
+                sparse.add(i)
+            except userfs.UserError:
+                pass
+    weights = {i: (sum(size for _, size in ranges[i]) // SECTOR if i in ranges else plan.moves[i].new_size) for i in order}
     whole = sum(weights.values())
     for position, index in enumerate(order):
         move = plan.moves[index]
@@ -600,14 +732,18 @@ def write_partitions(job, source, plan, device, verify: bool) -> None:
             job.progress(before + min(1.0, part) * share, _amount(done, total) if total else "", label,
                          f"第 {position + 1} / {count} 个分区 · {phase}")
 
-        if move.new_size == move.old.size:
+        if index in ranges:
             reader, offset = source.open_part(index)
-            size = move.length * SECTOR
-            digest = clone.copy(reader, offset, device, move.new_start * SECTOR, size,
-                                lambda done: tick(done / size / 2, "原样复制", done, size))
-            if clone.checksum(device, move.new_start * SECTOR, size,
-                              lambda done: tick(0.5 + done / size / 2, "读回核对", done, size)) != digest:
+            how = "只复制有内容的部分" if index in sparse else "原样复制"
+            target = move.new_start * SECTOR
+            digests = copy_ranges(reader, offset, device, target, ranges[index],
+                                  lambda part, done, total: tick(part / 2, how, done, total))
+            if not check_ranges(device, target, ranges[index], digests,
+                                lambda part, done, total: tick(0.5 + part / 2, "读回核对", done, total)):
                 raise MigrateError(f"{name}分区写到新卡之后内容对不上，新卡或读卡器可能有问题")
+            if index in sparse:
+                _check_copied_user(source, index, device, move.new_start * SECTOR,
+                                   lambda done, total: tick(1.0, "检查系统空间的文件夹", done, total), job.check)
             continue
         try:
             reader, offset, inner, nand, xts, old_plain, fat = _open_user(source, index)
@@ -636,7 +772,9 @@ def write_partitions(job, source, plan, device, verify: bool) -> None:
             raise MigrateError(str(exc)) from exc
     resized = sum(1 for i in order if plan.moves[i].new_size != plan.moves[i].old.size)
     deleted = len(plan.moves) - count
-    job.note(f"{count} 个分区" + (f"，{resized} 个调整了大小" if resized else "") + (f"，删掉 {deleted} 个" if deleted else "") + "，都核对过")
+    skipped = sum(plan.moves[i].length * SECTOR - sum(size for _, size in ranges[i]) for i in sparse)
+    job.note(f"{count} 个分区" + (f"，{resized} 个调整了大小" if resized else "") + (f"，删掉 {deleted} 个" if deleted else "")
+             + (f"，虚拟系统里空着的 {_gb(skipped)} 没有复制" if skipped >= MB_SECTORS * SECTOR else "") + "，都核对过")
 
 
 def _file_emu_skip(root: Path, files: dict[str, int]) -> tuple[set[str], int, int]:
@@ -649,19 +787,25 @@ def _file_emu_skip(root: Path, files: dict[str, int]) -> tuple[set[str], int, in
     return skip, len(skip), size
 
 
-def write_file_emus(job, source_root: Path, target_root: Path, files: dict[str, int], verify: bool, digests: dict | None = None) -> None:
+def write_file_emus(job, source_root: Path, target_root: Path, files: dict[str, int], verify: bool, digests: dict | None = None,
+                    fresh=lambda: None) -> None:
     """文件形式的虚拟系统按新大小重建：镜像前面的部分原样复制，USER 重建，分区表改成新的大小。
+    先全部写完，调 fresh() 让新卡上的内容不再留在电脑缓存里，再从新卡上读回来核对。
     BOOT0 里的巡检记录会清掉，digests（复制文件时记的校验值）里它的那一项要跟着更新，不然后面核对会对不上。"""
     names = list(files)
+    count = len(names)
+    written = []
+
+    def ticker(position: int, label: str, base: float, share: float):
+        def tick(part: float, phase: str, done: int = 0, total: int = 0):
+            job.check()
+            job.progress(base + (position + min(1.0, part)) / count * share, _amount(done, total) if total else "", label,
+                         f"第 {position + 1} / {count} 个 · {phase}")
+        return tick
+
     for position, name in enumerate(names):
         nand_sectors = files[name]
-        label = f"emuMMC/{name}/eMMC · {_gb(nand_sectors * SECTOR)}"
-
-        def tick(part: float, phase: str, done: int = 0, total: int = 0, position: int = position, label: str = label):
-            job.check()
-            job.progress((position + min(1.0, part)) / len(names), _amount(done, total) if total else "", label,
-                         f"第 {position + 1} / {len(names)} 个 · {phase}")
-
+        tick = ticker(position, f"emuMMC/{name}/eMMC · {_gb(nand_sectors * SECTOR)}", 0.0, 0.6)
         try:
             reader, nand, xts, old_plain, fat = _open_file_emu(source_root, name)
             try:
@@ -671,36 +815,51 @@ def write_file_emus(job, source_root: Path, target_root: Path, files: dict[str, 
                 writer = emufile.create(folder, nand_sectors * SECTOR)
                 try:
                     head = nand.user_start * SECTOR
-                    digest = clone.copy(reader, 0, writer, 0, head, lambda done: tick(done / head * 0.1, "复制系统分区（PRODINFO 到 SYSTEM）", done, head))
-                    if clone.checksum(writer, 0, head, lambda done: tick(0.1 + done / head * 0.1, "读回核对系统分区", done, head)) != digest:
-                        raise MigrateError("文件式虚拟系统写到新卡之后内容对不上，新卡或读卡器可能有问题")
+                    head_digest = clone.copy(reader, 0, writer, 0, head,
+                                             lambda done: tick(done / head * 0.2, "复制系统分区（PRODINFO 到 SYSTEM）", done, head))
                     new_plain = userfs.Plain(writer, head, xts)
                     userfs.write_resized(old_plain, fat, resize, new_plain,
-                                         lambda done, total: tick(0.2 + done / total * 0.4, f"重建系统空间 USER（调整到 {_gb(nand_sectors * SECTOR)}）",
+                                         lambda done, total: tick(0.2 + done / total * 0.8, f"重建系统空间 USER（调整到 {_gb(nand_sectors * SECTOR)}）",
                                                                   done * UNIT, total * UNIT), job.check)
                     for sector, data in userfs.nand_tables(nand, nand_sectors):
                         writer.write_at(sector * SECTOR, data)
                     writer.flush()
-                    userfs.verify(fat, new_plain, resize, old_plain if verify else None,
-                                  lambda done, total: tick(0.6 + done / max(1, total) * 0.4, "核对系统空间里的内容",
-                                                           done * fat.cluster_bytes, total * fat.cluster_bytes), job.check)
                 finally:
                     writer.close()
             finally:
                 reader.close()
-            boot0 = folder / "BOOT0"
-            if boot0.is_file():                                    # 改了大小要清掉巡检记录，和分区式一样
-                with open(boot0, "r+b") as handle:
-                    handle.seek(userfs.NAND_PATROL_SECTOR * SECTOR)
-                    handle.write(bytes(SECTOR))
-                if digests is not None:
-                    rel = boot0.relative_to(target_root).as_posix().lower()
-                    key = next((k for k in digests if k.lower() == rel), None)
-                    if key is not None:
-                        digests[key] = hashlib.blake2b(boot0.read_bytes(), digest_size=16).hexdigest()
         except userfs.UserError as exc:
             raise MigrateError(str(exc)) from exc
-    job.note(f"{len(names)} 个，都核对过")
+        boot0 = folder / "BOOT0"
+        if boot0.is_file():                                    # 改了大小要清掉巡检记录，和分区式一样
+            with open(boot0, "r+b") as handle:
+                handle.seek(userfs.NAND_PATROL_SECTOR * SECTOR)
+                handle.write(bytes(SECTOR))
+            if digests is not None:
+                rel = boot0.relative_to(target_root).as_posix().lower()
+                key = next((k for k in digests if k.lower() == rel), None)
+                if key is not None:
+                    digests[key] = hashlib.blake2b(boot0.read_bytes(), digest_size=16).hexdigest()
+        written.append((name, nand_sectors, xts, fat, resize, head, head_digest))
+
+    fresh()
+    for position, (name, nand_sectors, xts, fat, resize, head, head_digest) in enumerate(written):
+        tick = ticker(position, f"emuMMC/{name}/eMMC · {_gb(nand_sectors * SECTOR)}", 0.6, 0.4)
+        new_device = emufile.SplitFiles(emufile.gpp_paths(emufile.emmc_dir(target_root, name)))
+        old = _open_file_emu(source_root, name) if verify else None
+        try:
+            if clone.checksum(new_device, 0, head, lambda done: tick(done / head * 0.3, "读回核对系统分区", done, head)) != head_digest:
+                raise MigrateError("文件式虚拟系统写到新卡之后内容对不上，新卡或读卡器可能有问题")
+            userfs.verify(fat, userfs.Plain(new_device, head, xts), resize, old[3] if old else None,
+                          lambda done, total: tick(0.3 + done / max(1, total) * 0.7, "核对系统空间里的内容",
+                                                   done * fat.cluster_bytes, total * fat.cluster_bytes), job.check)
+        except userfs.UserError as exc:
+            raise MigrateError(str(exc)) from exc
+        finally:
+            new_device.close()
+            if old:
+                old[0].close()
+    job.note(f"{count} 个，都核对过")
 
 
 def write(job, source, target_number: int, target_size: int, verify: bool, sizes: dict | None = None, same: bool = False) -> dict:
@@ -745,20 +904,36 @@ def write(job, source, target_number: int, target_size: int, verify: bool, sizes
     digests = {} if verify else None
     skip, skipped, skipped_bytes = _file_emu_skip(source.root, file_sizes)
     count = copy_tree(job, source.root, root, files["bytes"] - skipped_bytes, digests, files["files"] - skipped, skip)
+    remounted = []
+
+    def fresh() -> None:
+        """核对之前：把写进电脑缓存的数据全部写到新卡上，再让 Windows 重新挂一次新卡，缓存跟着清掉。
+        之后读到的就是卡上真正的内容。只需要做一次。"""
+        if not remounted:
+            job.progress(0, "", "", "把数据写到新卡上，准备从卡上读回来核对")
+            disk.remount(letter, formatted["serial"])
+            remounted.append(True)
+
     if file_sizes:
         job.step(STEP_FILE_EMU)
-        write_file_emus(job, source.root, root, file_sizes, verify, digests)
+        write_file_emus(job, source.root, root, file_sizes, verify, digests, fresh)
     if verify:
         job.step(STEP_VERIFY)
+        fresh()
         verify_tree(job, root, digests, files["bytes"] - skipped_bytes)
     job.step(STEP_FINISH)
-    job.progress(0.5, "", "", "把虚拟系统的位置改成新卡上的")
+    job.progress(0.3, "", "", "把虚拟系统的位置改成新卡上的")
     changed = [name for old, new in plan.sectors if new is not None for name in emucfg.fix_sector(root, old, new)]
     disabled = [name for old, new in plan.sectors if new is None for name in emucfg.disable(root, old)]
     changed += disabled
+    # 最后把电脑缓存里的数据全部写到卡上再弹出：用户看到完成马上拔卡也不会丢东西
+    job.progress(0.6, "", "", "把数据全部写到新卡上，然后弹出")
+    ejected, eject_message = disk.eject(letter)
     job.progress(1.0)
-    job.note(f"改了 {len(changed)} 个配置文件" if changed else "")
+    job.note("，".join(filter(None, [f"改了 {len(changed)} 个配置文件" if changed else "",
+                                     "新卡已经安全弹出" if ejected else "新卡没能自动弹出"])))
     return {"letter": letter, "files": count, "bytes": files["bytes"], "parts": sum(1 for m in plan.moves if m.new_size), "changed": changed,
             "resized": sum(1 for m in plan.moves if m.new_size and m.new_size != m.old.size) + len(file_sizes),
             "deleted": sum(1 for m in plan.moves if not m.new_size), "emu_disabled": bool(disabled),
+            "ejected": ejected, "eject_message": eject_message,
             "fat_bytes": plan.fat.size * SECTOR, "name": target["name"], "size": target["size"]}

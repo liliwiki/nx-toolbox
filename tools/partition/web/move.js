@@ -38,12 +38,12 @@ function oldBox(i) {
     <dl class="kv"><dt>文件</dt><dd>${fmt(i.files.files)} 个，${gb(i.files.bytes)}</dd><dt>虚拟系统</dt><dd>${emuText(i)}</dd><dt>新卡至少要</dt><dd>${gb(i.min_bytes)}</dd></dl></div>`;
 }
 function viewInfo(pg) {
-  const i = S.info, st = S.stage, others = S.cards.filter(c => c.number !== S.src.number), enough = st.free > i.copy_bytes + 128 * 1048576;
+  const i = S.info, st = S.stage, others = S.cards.filter(c => c.number !== S.src.number), enough = stageOk(i, st);
   pg.innerHTML = `<h1>旧卡</h1>${oldBox(i)}
     <div class="sec">搬到新卡</div>
     ${cardList(others, '把新卡插到另一个读卡器上', '会自动出现在这里。新卡上现有的内容会被清除。')}
     <div class="sec">只有一个读卡器</div>
-    <div class="card"><div class="li"><div><strong>先存到电脑，再换上新卡</strong><span class="d">需要 ${gb(i.copy_bytes)}，这个位置还剩 ${gb(st.free)}</span><span class="d mono">${esc(st.dir)}</span></div><button class="btn" id="chdir">更改…</button><button class="btn pri" id="save" ${enough ? '' : 'disabled'}>存到电脑</button></div></div>`;
+    <div class="card"><div class="li"><div><strong>先存到电脑，再换上新卡</strong><span class="d">需要 ${gb(stageNeed(i, st))}，这个位置还剩 ${gb(st.free)}</span><span class="d mono">${esc(st.dir)}</span>${stageWarn(i, st)}</div><button class="btn" id="chdir">更改…</button><button class="btn pri" id="save" ${enough ? '' : 'disabled'}>存到电脑</button></div></div>`;
   $$('.pick', pg).forEach(b => b.onclick = () => pickTarget(others.find(c => c.number === +b.dataset.n)));
   $('#chdir').onclick = async () => { const r = await api.pick_stage_dir(); if (!r.cancelled) { S.stage = r; draw(true); } };
   $('#save').onclick = async () => {

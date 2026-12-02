@@ -10,6 +10,14 @@ const KIND = { emummc: '虚拟系统', emufile: '虚拟系统', linux: 'Linux', 
 const BACK = { info: '换卡', target: '返回' }, RBACK = { edit: '调整分区' };
 // 不到 1 GB 的用 MB，免得显示成 0.0 GB
 const gb = n => n < GB ? Math.max(1, Math.round(n / 1048576)) + ' MB' : (n / GB >= 100 ? Math.round(n / GB) : (n / GB).toFixed(1)) + ' GB';
+// 存到电脑要占多少：NTFS 上只占有内容的部分（稀疏文件），别的格式要占满整个分区
+const stageNeed = (i, st) => st.sparse ? i.copy_bytes : i.full_bytes;
+const stageOk = (i, st) => !st.problem && st.free > stageNeed(i, st) + 128 * 1048576;
+const stageWarn = (i, st) => st.problem ? `<span class="d" style="color:var(--red)">${esc(st.problem)}</span>`
+  : st.free > stageNeed(i, st) + 128 * 1048576 ? '' : '<span class="d" style="color:var(--red)">空间不够，请换一个位置</span>';
+// 写完之后：卡已经弹出就可以直接拔；没弹出要提醒先安全删除，不然最后写的东西可能还没进卡
+const ejectText = (d, what) => d.ejected ? `${what}已经安全弹出，可以直接拔下来插回 Switch。`
+  : `${what}没能自动弹出${d.eject_message ? `（${esc(d.eject_message)}）` : ''}。请先在任务栏右下角的「安全删除硬件」里弹出它，再拔下来插回 Switch。`;
 const cardLine = c => `${gb(c.size)}${c.letters && c.letters.length ? ' · ' + c.letters.map(l => l.replace('\\', '')).join(' ') : ''}`;
 
 /* ---------- 框架 ---------- */
@@ -73,7 +81,7 @@ VIEW.settings = async pg => {
     <div class="sec">写入</div><div class="card"><div class="li"><div><strong>写完后核对文件</strong><span class="d">把新卡上的每个文件再读一遍，确认和旧卡一致。复制文件的时间大约多一倍</span></div><button class="sw" role="switch" aria-checked="${!!S.opts.verify}" id="verify" aria-label="写完后核对文件"></button></div></div>
     <div class="sec">只有一个读卡器时</div><div class="card"><div class="li"><div><strong>旧卡先存到这里</strong><span class="d mono" id="sdir"></span><span class="d" id="sfree"></span></div><button class="btn" id="chdir">更改…</button></div></div>`;
   $('#verify').onclick = async e => { S.opts = await api.set_option('verify', !S.opts.verify); e.currentTarget.setAttribute('aria-checked', !!S.opts.verify); };
-  const show = st => { S.stage = st; if ($('#sdir')) { $('#sdir').textContent = st.dir; $('#sfree').textContent = `还剩 ${gb(st.free)}`; } };
+  const show = st => { S.stage = st; if ($('#sdir')) { $('#sdir').textContent = st.dir; $('#sfree').textContent = st.problem || `还剩 ${gb(st.free)}`; $('#sfree').style.color = st.problem ? 'var(--red)' : ''; } };
   $('#chdir').onclick = async () => { const r = await api.pick_stage_dir(); if (!r.cancelled) show(r); };
   show(await api.stage());
 };
