@@ -68,7 +68,8 @@ def read_tools() -> list[dict]:
         except (OSError, json.JSONDecodeError):
             tool["icon"] = None
         tools.append(tool)
-    return sorted(tools, key=lambda t: t.get("order", 99))
+    # 做好的在前；还没做好的（首页显示成"敬请期待"）始终排在最后，不夹在做好的中间
+    return sorted(tools, key=lambda t: (not t["ready"], t.get("order", 99)))
 
 
 # 页面里引用的同一文件夹下的样式和脚本：<link rel="stylesheet" href="web/x.css">、<script src="web/x.js"></script>
