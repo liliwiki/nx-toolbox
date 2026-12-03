@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0-preview.3] - 2026-12-03
+
+### Added
+
+- Beautify tool: shows the screens currently on the card by category — boot (Atmosphère boot splash, hekate boot logo), hekate (Nyx background, each boot entry's icon) and themes in the `themes` folder — and replaces the one you pick with an image. The image is cropped, scaled and rotated in the window and written straight to the right file on the card; nothing to copy by hand.
+  - Atmosphère boot splash is written into `atmosphere/package3` after checking its layout; nothing outside the splash area changes. After a package swap restores the stock splash, the tool offers to write yours again.
+  - hekate icons follow hekate's own lookup order. When an icon file is shared with other entries or would be tinted, the entry gets its own file and only its `icon=` line changes.
+  - Themes: replace the background of an existing `.nxtheme` (zip or SZS), or make a new theme from an image. Themes are only written to the card; install them on the console with NXThemes Installer.
+  - Every write keeps the original first and can be undone from the change history. Undo warns when a file was changed again afterwards.
+  - The Nintendo boot logo (IPS patch) is listed as coming later.
+- The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
+
+### Changed
+
+- Card migration: an emuMMC partition that keeps its size copies only the parts with content instead of the whole image (it still copies everything when prod.keys is missing). Saving the old card to the computer does the same and stores partitions as sparse files, so a mostly empty emuMMC takes little disk space.
+- Card migration: checks after writing read what is really on the card — the card is flushed and remounted first and files are read past the Windows cache. Checks of the copy saved on the computer bypass the cache too.
+- Card migration: when writing finishes, the new card is flushed and ejected, and the done page says it can be pulled out.
+- Card migration: a FAT32 drive is refused as the place to save the old card before starting, since partition files are larger than 4 GB.
+
+### Fixed
+
+- Card migration: the done page no longer says every file was checked when "check files after writing" was turned off.
+
 ## [2.0.0-preview.2] - 2026-12-02
 
 ### Added
@@ -73,7 +96,8 @@ A rewrite. Preview release.
 - Separate English and Simplified Chinese project documentation.
 - Contribution guidelines, security policy, Issue templates, and Pull Request template.
 
-[Unreleased]: https://github.com/liliwiki/nx-toolbox/compare/v2.0.0-preview.2...v2
+[Unreleased]: https://github.com/liliwiki/nx-toolbox/compare/v2.0.0-preview.3...v2
+[2.0.0-preview.3]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.3
 [2.0.0-preview.2]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.2
 [2.0.0-preview.1]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.1
 [1.0.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v1.0.0
