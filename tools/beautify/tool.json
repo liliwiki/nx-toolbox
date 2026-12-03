@@ -1,0 +1,15 @@
+{
+  "name": "美化",
+  "desc": "换开机画面、hekate 背景和主题",
+  "version": "2.0.0",
+  "order": 4,
+  "admin": false,
+  "programs": [],
+  "storage": [
+    {
+      "name": "修改记录",
+      "path": "v2/beautify",
+      "where": "在「修改记录」里管理"
+    }
+  ]
+}

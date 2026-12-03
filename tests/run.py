@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GROUPS = ("host", "sdk", "swap", "partition")
+GROUPS = ("host", "sdk", "swap", "partition", "beautify")
 
 
 def main() -> int:

@@ -145,7 +145,7 @@ def main() -> None:
     print(f"程序文件夹 {folder_mb(DIST):.1f} MB")
     for path in sorted(RELEASE.glob("*")):
         print(f"  release/{path.name}  {path.stat().st_size / 1048576:.1f} MB" if path.suffix == ".exe" else f"  release/{path.name}")
-    for label, args in (("启动器", ()), ("换包", ("run", "swap")), ("换卡", ("run", "partition"))):
+    for label, args in (("启动器", ()), ("换包", ("run", "swap")), ("换卡", ("run", "partition")), ("美化", ("run", "beautify"))):
         runs = [selftest(*args) for _ in range(RUNS)]
         print(f"{label}：进程启动到页面就绪 {[r.get('since_process_ms', r.get('error')) for r in runs]} 毫秒")
 

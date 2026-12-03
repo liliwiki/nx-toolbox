@@ -6,7 +6,7 @@
 
 [English](README.md) | **简体中文**
 
-Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目前可用的是换包工具。
+Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目前有换包、换卡和美化。
 
 > 这是 2.0 的开发分支，当前发布的是预览版。1.0 的源码在 [main 分支](https://github.com/Lili679280/nx-toolbox/tree/main)。
 >
@@ -39,9 +39,21 @@ Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目�
 
 内置名单在 [tools/swap/data](tools/swap/data)。
 
+## 美化工具
+
+按类别列出卡上现在的界面，选一个换成你的图片，直接写进卡上对应的文件：
+
+- 大气层开机画面（在 `atmosphere/package3` 里）、hekate 开机图
+- hekate 背景、各启动项图标
+- 给 `themes` 文件夹里的主题换背景，或者用图片新建主题（在主机上用 NXThemes Installer 安装）
+
+每次修改前都保留原来的文件，可以在修改记录里撤销。
+
 ## 安全边界
 
 换包工具会删除和覆盖存储卡上的文件。请确认选对了存储卡，并在更新前检查列表。快照可以降低风险，但不能替代完整备份；「正版系统和虚拟系统」体积太大，不会进入快照。
+
+美化工具只改你替换的那个界面用到的文件，并保留原文件用于撤销。
 
 不要在公开 Issue 中上传主机密钥、联网证书、个人存档或设备标识。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
@@ -57,6 +69,7 @@ launcher/          启动器页面
 ui/                共用的样式和页面外壳
 tools/swap/        换包工具
 tools/partition/   换卡工具（换卡、调整分区）
+tools/beautify/    美化工具（开机画面、hekate、主题）
 build.py           打包并自测
 tests/             测试：.venv\Scripts\python tests\run.py
 ```
