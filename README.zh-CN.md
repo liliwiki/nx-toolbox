@@ -108,7 +108,7 @@ python -m venv .venv
 本程序不收集、不上传个人数据，只在这些功能里联网：
 
 - 检查更新：读取 `https://download.liliwiki.com/toolbox/version.json`，你选择更新时从同一网站下载安装程序。
-- 在线整合包：你选择在线整合包或固件时，从 `https://download.nswiki.cn/`（整合包）、`https://download.liliwiki.com/`（固件）或你填写的地址读取文件清单并下载。
+- 在线整合包：你选择在线整合包或固件时，从 `https://download.liliwiki.com/`（整合包和固件）或你填写的地址读取文件清单并下载。
 - 缺少 WebView2 时，经你同意后用浏览器打开微软的下载地址。
 
 ## 许可证与第三方内容
