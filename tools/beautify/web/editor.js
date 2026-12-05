@@ -1,4 +1,5 @@
 /* 替换窗口：左边是卡上现在的样子，右边放新图片，拖动调位置、滚轮或滑块缩放、可以旋转，然后写进存储卡。
+   主题还能选布局（layouts.js），布局的预览图盖在右边的图上。
 
    图片在这里就裁成目标大小：横屏的界面 1280×720，图标 192×192。
    交给后端的是裁好的像素（RGBA）；主题背景交 JPEG，因为 .nxtheme 里存的就是 JPEG。 */
@@ -11,16 +12,18 @@ function openEditor(item) {
   const square = item.shape === 'square', isTheme = item.id.startsWith('theme:'), isNew = !!item.new;
   const now = S.thumbs.get(item.id);
   const nowHtml = isNew ? `<span>新主题</span>` : now?.src ? `<img src="${now.src}" alt="">` : `<span>${esc(now?.empty || '正在读取…')}</span>`;
+  const baseSrc = isTheme && !isNew && now?.src ? now.src : '';
+  const layRow = isTheme ? `<div class="lay"><div class="lay-row" id="layRow"></div><div class="lay-opts" id="layOpts" hidden></div></div>` : '';
   const form = isNew ? `<div class="form">
       <label for="tn">主题名称</label><input class="inp" id="tn" maxlength="60" value="我的主题">
       <label for="ta">作者</label><input class="inp" id="ta" maxlength="40" value="${esc(S.opts.author || '')}" placeholder="可以不填">
       <label for="tt">用在</label><select class="inp" id="tt">${item.targets.map(t => `<option value="${esc(t.key)}">${esc(t.label)}</option>`).join('')}</select></div>` : '';
   const notes = item.notes.length ? `<ul class="notes">${item.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
   const tip = isTheme ? '主题写到卡上的 themes 文件夹，开机后在 NXThemes Installer 里安装。' : '';
-  const body = `<div class="cmp ${square ? 'square' : ''}">
+  const body = `<div class="ed" id="ed"><div class="cmp ${square ? 'square' : ''}">
       <div><div class="lbl">现在</div><div class="frame ${square ? 'checker' : ''}" id="now">${nowHtml}</div></div>
       <div><div class="lbl">替换后<span id="hint2"></span></div><div class="frame ${square ? 'checker' : ''}" id="stage">
-        <canvas id="cv" hidden></canvas>
+        ${baseSrc ? `<img class="base" id="base" src="${baseSrc}" alt="">` : ''}<canvas id="cv" hidden></canvas>${isTheme ? '<img class="ovl" id="ovl" alt="" hidden>' : ''}
         <div class="hint" id="pickHint">${ic('file', 26)}<span>拖入图片，或</span><button class="btn" id="choose">选择图片…</button><span class="small faint">${W}×${H}</span></div></div></div></div>
     <div class="tools" id="tools" hidden>
       <button class="ibtn" id="rotL" title="向左转" aria-label="向左转">${ROTATE_ICON(false)}</button>
@@ -28,19 +31,36 @@ function openEditor(item) {
       <div class="seg" id="fit"><span class="th"></span><button data-v="fill">填满</button><button data-v="fit">完整显示</button></div>
       <input type="range" id="zoom" min="1" max="4" step="0.01" value="1" aria-label="缩放">
       <button class="btn txt" id="other">换一张</button></div>
-    ${form}${notes}${tip ? `<p class="small muted">${tip}</p>` : ''}
+    ${layRow}${form}${notes}${tip ? `<p class="small muted">${tip}</p>` : ''}</div>
+    ${isTheme ? '<div class="picker" id="picker" hidden></div>' : ''}
     <input type="file" id="file" accept="image/*" hidden>`;
   const foot = `${item.last ? `<button class="btn txt" id="undo">撤销上次替换</button><span class="sp"></span>` : ''}
     <button class="btn" data-x>取消</button><button class="btn pri" id="write" disabled>写入存储卡</button>`;
 
   sheet({
-    title: isNew ? '用图片新建主题' : `替换：${item.title}`, body, foot,
+    title: isNew ? '新建主题' : isTheme ? `修改：${item.title}` : `替换：${item.title}`, body, foot,
     onOpen(el, close) {
+      if (isTheme) el.classList.add('wide');
       const crop = cropper($('#cv', el), W, H, square ? null : '#000');
       const file = $('#file', el), stage = $('#stage', el);
       let shown = false;
+      // 主题：有新图或者布局变了就能写；新建主题背景和布局至少要有一样
+      const canWrite = () => crop.loaded() || (lay ? lay.changed() : false);
+      const refresh = () => { $('#write', el).disabled = !canWrite(); };
+      const lay = isTheme ? layoutPanel(el, {
+        item, target: isNew ? 'home' : item.target, onChange: refresh,
+        background() {
+          if (crop.loaded()) {
+            const c = document.createElement('canvas'); c.width = 384; c.height = 216;
+            c.getContext('2d').drawImage($('#cv', el), 0, 0, c.width, c.height);
+            return c.toDataURL('image/jpeg', 0.8);
+          }
+          return baseSrc;
+        },
+      }) : null;
+      if (isNew) $('#tt', el).onchange = e => lay.setTarget(e.target.value);
       const ready = () => {
-        $('#cv', el).hidden = false; $('#pickHint', el).hidden = true; $('#tools', el).hidden = false; $('#write', el).disabled = false;
+        $('#cv', el).hidden = false; $('#pickHint', el).hidden = true; $('#tools', el).hidden = false; refresh();
         $('#hint2', el).textContent = '拖动调整位置，滚轮缩放';
         // 分段控件要在显示出来以后再初始化，不然量不出按钮的宽度
         if (!shown) { shown = true; seg($('#fit', el), 'fill', v => { crop.fit(v === 'fit'); $('#zoom', el).value = 1; }); }
@@ -68,10 +88,13 @@ function openEditor(item) {
       if ($('#undo', el)) $('#undo', el).onclick = async () => { close(); document.removeEventListener('paste', onPaste); await undoRecord(item.last, item.title); };
 
       $('#write', el).onclick = async () => {
-        if (S.job || !crop.loaded()) return;
+        if (S.job || !canWrite()) return;
         const btn = $('#write', el), payload = {};
-        if (isTheme) payload.jpeg = crop.jpeg();
-        else { payload.rgba = crop.rgba(); payload.w = W; payload.h = H; }
+        if (isTheme) {
+          if (crop.loaded()) payload.jpeg = crop.jpeg();
+          const layout = lay.payload();
+          if (layout) payload.layout = layout;
+        } else { payload.rgba = crop.rgba(); payload.w = W; payload.h = H; }
         if (isNew) { payload.name = $('#tn', el).value; payload.author = $('#ta', el).value; payload.target = $('#tt', el).value; }
         S.job = true; btn.disabled = true; btn.innerHTML = '<span class="spin"></span>正在写入';
         let r;

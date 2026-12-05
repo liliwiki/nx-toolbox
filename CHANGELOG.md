@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Beautify: layout store for themes. Lists every layout from the Themezer community by screen, with each layout's preview laid over your own image (dark or light console theme), the author and the firmware it needs. Layout options (toggles, choices, numbers, text, colours) can be set before writing. The layouts are mirrored on download.liliwiki.com, downloaded once and kept on the computer, so the list works offline; it checks for a newer copy every few hours.
+- Beautify: a new theme can have a background, a layout or both. An existing theme's layout can be kept, changed or removed, with or without a new background. A `layout.json` downloaded from the Themezer website can be imported.
+- Beautify: "Restore the system default theme" deletes what NXThemes Installer put on the system (the same files its own uninstall removes). The deleted files are backed up and the change can be undone from the history; theme files in the `themes` folder are not touched.
+
 ### Fixed
 
 - The toolbox no longer fails to start with "No such file or directory: 'nul'" on computers whose NUL device is disabled. Uninstalling on such a computer still waits for the program to exit before deleting its folder.

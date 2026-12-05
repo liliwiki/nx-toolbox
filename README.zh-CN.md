@@ -45,7 +45,8 @@ Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目�
 
 - 大气层开机画面（在 `atmosphere/package3` 里）、hekate 开机图
 - hekate 背景、各启动项图标
-- 给 `themes` 文件夹里的主题换背景，或者用图片新建主题（在主机上用 NXThemes Installer 安装）
+- `themes` 文件夹里的主题：换背景、换布局，或者新建主题（在主机上用 NXThemes Installer 安装）。布局来自布局商店（Themezer 社区布局的镜像），预览盖在你的图上，可以调布局的可选项；也能导入 `layout.json` 文件。
+- 恢复系统默认主题（删掉 NXThemes Installer 装到系统上的东西）
 
 每次修改前都保留原来的文件，可以在修改记录里撤销。
 
@@ -53,7 +54,7 @@ Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目�
 
 换包工具会删除和覆盖存储卡上的文件。请确认选对了存储卡，并在更新前检查列表。快照可以降低风险，但不能替代完整备份；「正版系统和虚拟系统」体积太大，不会进入快照。
 
-美化工具只改你替换的那个界面用到的文件，并保留原文件用于撤销。
+美化工具只改你替换的那个界面用到的文件（恢复默认主题只删 NXThemes Installer 装上去的文件），并保留原文件用于撤销。
 
 不要在公开 Issue 中上传主机密钥、联网证书、个人存档或设备标识。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
@@ -109,6 +110,7 @@ python -m venv .venv
 
 - 检查更新：读取 `https://download.liliwiki.com/toolbox/version.json`，你选择更新时从同一网站下载安装程序。
 - 在线整合包：你选择在线整合包或固件时，从 `https://download.liliwiki.com/`（整合包和固件）或你填写的地址读取文件清单并下载。
+- 布局商店（美化）：打开布局列表时下载 `https://download.liliwiki.com/toolbox/themezer-layouts.zip`（Themezer 社区布局的镜像）并存在电脑上，之后每隔几小时只问一下这个地址文件有没有变。
 - 缺少 WebView2 时，经你同意后用浏览器打开微软的下载地址。
 
 ## 许可证与第三方内容

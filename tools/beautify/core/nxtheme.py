@@ -1,7 +1,8 @@
-""".nxtheme 主题文件：读出名字、用在哪个界面、背景图；新建只有背景的主题；给已有的主题换背景。
+""".nxtheme 主题文件：读出名字、用在哪个界面、背景图和布局；新建主题；给已有的主题换背景、换布局。
 
 主题只写到存储卡的 themes 文件夹里，装到系统上要在主机上用 NXThemes Installer。
 安装器的背景图规则：有 image.dds 就用它，没有才用 image.jpg（1280×720）。所以换背景时要把旧的 image.dds 一起去掉。
+布局是主题里的 layout.json（改这个界面）和 common.json（改 common.szs，有的布局才有）。主题可以只有布局没有背景。
 """
 
 from __future__ import annotations
@@ -16,6 +17,9 @@ from core.images import ImageError
 MANIFEST = "info.json"
 BACKGROUND = "image.jpg"
 LEGACY_BACKGROUND = "image.dds"
+LAYOUT = "layout.json"
+COMMON = "common.json"
+KEEP = object()                                 # edit() 里表示布局不动
 PREVIEWS = ("preview.jpg", "preview.png")       # 主题网站自己的截图，换了背景就过时了
 VERSION = 17                                    # 安装器从 17 开始认 ZIP 格式
 WIDTH, HEIGHT = 1280, 720
@@ -66,7 +70,20 @@ class Theme:
 
     @property
     def has_layout(self) -> bool:
-        return self.find("layout.json") is not None
+        return self.find(LAYOUT) is not None or self.find(COMMON) is not None
+
+    @property
+    def layout_name(self) -> str:
+        """布局叫什么：info.json 的 LayoutInfo，没写就看 layout.json 的 PatchName。"""
+        if not self.has_layout:
+            return ""
+        name = str(self.info.get("LayoutInfo") or "").strip()
+        if not name:
+            try:
+                name = str(json.loads((self.find(LAYOUT) or b"{}").decode("utf-8-sig")).get("PatchName") or "")
+            except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+                name = ""
+        return name or "自定义布局"
 
     def background(self) -> tuple[str, bytes] | None:
         """和安装器一样：image.dds 优先。"""
@@ -132,23 +149,58 @@ def _pack(container: str, files: Files) -> bytes:
     return archive.yaz0_encode(sarc) if container == "yaz0" else sarc
 
 
-def build(name: str, author: str, target: str, jpeg: bytes) -> bytes:
-    """新建一个只有背景的主题（ZIP 格式）。"""
+def _layout_files(layout) -> list:
+    """layout 是 layouts.Built（有 layout、common 两份 JSON）。"""
+    files = []
+    if layout.layout is not None:
+        files.append((LAYOUT, layout.layout))
+    if layout.common is not None:
+        files.append((COMMON, layout.common))
+    return files
+
+
+def build(name: str, author: str, target: str, jpeg: bytes | None, layout=None) -> bytes:
+    """新建主题（ZIP 格式）：背景、布局至少要有一样。layout 是 layouts.Built 或 None。"""
     key = target_key(target)
     if key is None:
         raise ThemeError("没有这个界面")
-    check_background(jpeg)
+    if jpeg is None and layout is None:
+        raise ThemeError("主题至少要有背景或布局")
+    files = []
+    if jpeg is not None:
+        check_background(jpeg)
+        files.append((BACKGROUND, jpeg))
+    if layout is not None:
+        files += _layout_files(layout)
     manifest = {"Version": VERSION, "ThemeName": name.strip() or "我的主题", "Author": author.strip(),
-                "Target": key, "LayoutInfo": ""}
-    files = [(BACKGROUND, jpeg), (MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))]
+                "Target": key, "LayoutInfo": layout.info if layout is not None else ""}
+    files.append((MANIFEST, json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")))
     return _pack("zip", files)
 
 
-def replace_background(data: bytes, jpeg: bytes) -> bytes:
-    """换掉背景，其他内容（布局、图标、名字）不动，原来是什么格式还存成什么格式。"""
-    check_background(jpeg)
+def edit(data: bytes, jpeg: bytes | None = None, layout=KEEP) -> bytes:
+    """改已有的主题，其他内容（图标、名字）不动，原来是什么格式还存成什么格式。
+    jpeg 是新背景（None 不换）；layout 是 KEEP（不动）、None（去掉布局）或 layouts.Built（换成这个）。"""
     theme = load(data)
-    drop = {BACKGROUND, LEGACY_BACKGROUND, *PREVIEWS}
-    files = [(n, blob) for n, blob in theme.files if n.lower() not in drop]
-    files.insert(0, (BACKGROUND, jpeg))
+    files = list(theme.files)
+    if jpeg is not None:
+        check_background(jpeg)
+        drop = {BACKGROUND, LEGACY_BACKGROUND, *PREVIEWS}
+        files = [(n, blob) for n, blob in files if n.lower() not in drop]
+        files.insert(0, (BACKGROUND, jpeg))
+    if layout is not KEEP:
+        drop = {LAYOUT, COMMON, *PREVIEWS}
+        files = [(n, blob) for n, blob in files if n.lower() not in drop]
+        if layout is not None:
+            files += _layout_files(layout)
+        info = {**theme.info, "LayoutInfo": layout.info if layout is not None else ""}
+        files = [(n, json.dumps(info, ensure_ascii=False, indent=2).encode("utf-8") if n.lower() == MANIFEST else blob)
+                 for n, blob in files]
+    if not any(n.lower() in (BACKGROUND, LEGACY_BACKGROUND, LAYOUT, COMMON) for n, _ in files):
+        raise ThemeError("去掉布局后这个主题就什么都没有了，不如直接删掉")
     return _pack(theme.container, files)
+
+
+def replace_background(data: bytes, jpeg: bytes) -> bytes:
+    """换掉背景，其他内容（布局、图标、名字）不动。"""
+    return edit(data, jpeg)

@@ -1,6 +1,6 @@
 {
   "name": "美化",
-  "desc": "换开机画面、hekate 背景和主题",
+  "desc": "换开机画面、hekate 背景、主题和布局",
   "version": "2.0.0",
   "order": 4,
   "admin": false,

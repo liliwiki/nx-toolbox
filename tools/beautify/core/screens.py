@@ -6,9 +6,12 @@
     hekate_background        Nyx 背景
     icon:<ini>#<启动项名>     某个启动项的图标
     theme:<卡上的相对路径>     themes 文件夹里的一个主题
-    theme:new                用一张图新建主题
+    theme:new                新建主题（一张图、一个布局，或两样都有）
+    theme_default            恢复系统默认主题（删掉 NXThemes Installer 装到系统上的东西）
 
 页面交来的图已经裁好：横屏的给 1280×720 的 RGBA，图标给 192×192 的 RGBA，主题给 1280×720 的 JPEG。
+主题还可以带 layout：{"uuid", "choices"} 用布局商店里的，{"import": layout.json 的内容} 用自己的文件，
+{"none": true} 去掉布局；不带就是布局不动。
 """
 
 from __future__ import annotations
@@ -19,8 +22,9 @@ import os
 import re
 
 from nxsdk import api
-from core import hekate, history, images, nxtheme, splash
+from core import hekate, history, images, layouts, nxtheme, splash, store
 from core.images import ImageError
+from core.layouts import LayoutError
 from core.nxtheme import ThemeError
 
 SPLASH = "ams_splash"
@@ -29,11 +33,19 @@ NYX_BG = "hekate_background"
 ICON = "icon:"
 THEME = "theme:"
 NEW_THEME = "theme:new"
+THEME_DEFAULT = "theme_default"
 THEMES_DIR = "themes"
 MAX_THEMES = 200
 THEME_DEPTH = 2
 SPLASH_STORE = api.DATA_DIR / "beautify" / "splash"     # 每张卡最后一次写进 package3 的开机画面，换包后用来重新写入
 _BAD_NAME = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+# NXThemes Installer 装主题时写到系统里的东西，它自己的"卸载主题"删的也是这些（atmosphere/contents/ 下面）
+CONTENTS = "atmosphere/contents"
+THEME_ROMFS = ("0100000000001000/romfs", "0100000000001013/romfs")     # 主菜单等 qlaunch 界面、用户页面
+THEME_TITLES = ("0100000000001007", "0100000000000811", "0100000000000039")   # 玩家选择、字体、设置里的图标
+QLAUNCH = "0100000000001000"
+BAK_MARK = "old_version_hash.bin"           # 安装器在 qlaunch 的 bak_* 里放的标记，有它才是安装器的备份
 
 
 class ScreenError(ValueError):
@@ -151,9 +163,9 @@ def _theme_summary(full: str) -> dict:
         try:
             theme = nxtheme.load(data)
             summary = {"name": theme.name, "target": theme.target, "container": theme.container,
-                       "layout": theme.has_layout, "preview": nxtheme.background_preview(theme), "error": ""}
+                       "layout": theme.layout_name, "preview": nxtheme.background_preview(theme), "error": ""}
         except ThemeError as exc:
-            summary = {"name": "", "target": "", "container": "", "layout": False, "preview": None, "error": str(exc)}
+            summary = {"name": "", "target": "", "container": "", "layout": "", "preview": None, "error": str(exc)}
         _theme_cache[key] = summary
     return _theme_cache[key]
 
@@ -189,21 +201,56 @@ def _theme_items(sd: str) -> list[dict]:
     for rel in theme_files(sd):
         info = _theme_summary(history.inside(sd, rel))
         title = info["name"] or os.path.splitext(os.path.basename(rel))[0]
-        item = _item(THEME + rel, title, rel, "wide", size=[nxtheme.WIDTH, nxtheme.HEIGHT], file=rel)
+        item = _item(THEME + rel, title, rel, "wide", size=[nxtheme.WIDTH, nxtheme.HEIGHT], file=rel,
+                     target=nxtheme.target_key(info["target"]), layout=info["layout"], background=info["preview"] is not None)
         if info["error"]:
             item.update(ok=False, reason=info["error"])
         else:
             item["tag"] = {"text": nxtheme.target_label(info["target"]), "kind": "info"}
             if info["container"] != "zip":
-                item["notes"].append("这是旧格式的主题，换背景后仍然存成旧格式。")
+                item["notes"].append("这是旧格式的主题，改完仍然存成旧格式。")
             if info["layout"]:
-                item["notes"].append("这个主题带自定义布局，换背景不影响布局。")
+                item["notes"].append(f"布局：{info['layout']}。")
             if info["preview"] is None:
-                item["notes"].append("这个主题没有背景图，换背景就是给它加上一张。")
+                item["notes"].append("这个主题没有背景图，只改布局时系统用原来的背景。")
         items.append(item)
-    items.append(_item(NEW_THEME, "用图片新建主题", "存到卡上的 themes 文件夹", "wide", size=[nxtheme.WIDTH, nxtheme.HEIGHT],
-                       new=True, targets=[{"key": k, "label": v} for k, v in nxtheme.TARGETS.items()]))
+    items.append(_item(NEW_THEME, "新建主题", "存到卡上的 themes 文件夹", "wide",
+                       size=[nxtheme.WIDTH, nxtheme.HEIGHT], new=True, target="home", layout="", background=False,
+                       targets=[{"key": k, "label": v} for k, v in nxtheme.TARGETS.items()]))
+    items.append(_default_item(sd))
     return items
+
+
+def installed_theme(sd: str) -> list[str]:
+    """NXThemes Installer 装到系统上的文件（卡上的相对路径）。没装过主题就是空的。"""
+    found = []
+    root = os.path.join(sd, *CONTENTS.split("/"))
+
+    def walk(rel: str) -> None:
+        full = os.path.join(root, *rel.split("/"))
+        for folder, dirs, names in os.walk(full):
+            dirs.sort(key=str.lower)
+            for name in sorted(names, key=str.lower):
+                if not name.endswith(history.TMP_SUFFIX):
+                    found.append(os.path.relpath(os.path.join(folder, name), sd).replace(os.sep, "/"))
+
+    for rel in (*THEME_ROMFS, *THEME_TITLES):
+        walk(rel)
+    for name in sorted(_listdir(os.path.join(root, QLAUNCH)), key=str.lower):
+        bak = os.path.join(root, QLAUNCH, name)
+        if name.lower().startswith("bak_") and os.path.isfile(os.path.join(bak, BAK_MARK)):
+            walk(f"{QLAUNCH}/{name}")
+    return found
+
+
+def _default_item(sd: str) -> dict:
+    files = installed_theme(sd)
+    item = _item(THEME_DEFAULT, "恢复系统默认主题", "删掉装到系统上的主题，主机重启后变回原样", "action",
+                 files=len(files), ok=bool(files), reason="" if files else "系统现在就是默认主题")
+    item["tag"] = {"text": "已装主题", "kind": "info"} if files else {"text": "默认", "kind": ""}
+    if files:
+        item["notes"].append("卡上 themes 文件夹里的主题文件不受影响，之后还能在主机上重新安装。")
+    return item
 
 
 def overview(sd: str, card_key: str) -> dict:
@@ -324,42 +371,100 @@ def apply(sd: str, card: dict, item_id: str, payload: dict) -> dict:
             edited = hekate.set_icon(text, entry.name, plan["value"]).encode("utf-8", "surrogateescape")
             writes.append(("file", plan["ini"], edited))
     elif item_id == NEW_THEME:
+        target = nxtheme.target_key(str(payload.get("target") or "home")) or "home"
+        layout = _layout(payload, target)
         try:
-            data = nxtheme.build(str(payload.get("name") or ""), str(payload.get("author") or ""),
-                                 str(payload.get("target") or "home"), _jpeg(payload))
+            data = nxtheme.build(str(payload.get("name") or ""), str(payload.get("author") or ""), target,
+                                 _jpeg(payload) if payload.get("jpeg") else None,
+                                 None if layout is nxtheme.KEEP else layout)
         except ThemeError as exc:
             raise ScreenError(str(exc)) from None
         rel = _theme_name(sd, str(payload.get("name") or ""))
         title, writes = f"新建主题「{os.path.basename(rel)}」", [("file", rel, data)]
+    elif item_id == THEME_DEFAULT:
+        files = installed_theme(sd)
+        if not files:
+            raise ScreenError("系统现在就是默认主题，没有要删的")
+        title, writes = "恢复系统默认主题", [("remove", rel, None) for rel in files]
     elif item_id.startswith(THEME):
         rel = item_id[len(THEME):]
         original = history.read_file(sd, rel)
         if original is None:
             raise ScreenError("找不到这个主题了，请刷新")
         try:
-            data = nxtheme.replace_background(original, _jpeg(payload))
+            target = nxtheme.target_key(nxtheme.load(original).target)
+            if target is None:
+                raise ThemeError("这个主题没写用在哪个界面，不能改")
+            layout = _layout(payload, target)
+            jpeg = _jpeg(payload) if payload.get("jpeg") else None
+            if jpeg is None and layout is nxtheme.KEEP:
+                raise ScreenError("没有要改的")
+            data = nxtheme.edit(original, jpeg, layout)
         except ThemeError as exc:
             raise ScreenError(str(exc)) from None
-        title, writes = f"替换主题「{os.path.basename(rel)}」的背景", [("file", rel, data)]
+        what = "背景和布局" if jpeg is not None and layout is not nxtheme.KEEP else "背景" if jpeg is not None else "布局"
+        title, writes = f"修改主题「{os.path.basename(rel)}」的{what}", [("file", rel, data)]
     else:
         raise ScreenError("这个界面现在还不能替换")
     return _write(sd, card, item_id, title, writes)
 
 
-def _write(sd: str, card: dict, item_id: str, title: str, writes: list[tuple[str, str, bytes]]) -> dict:
+def _layout(payload: dict, target: str):
+    """页面选的布局 → layouts.Built；None 是去掉布局；nxtheme.KEEP 是不动。"""
+    choice = payload.get("layout")
+    if not isinstance(choice, dict):
+        return nxtheme.KEEP
+    try:
+        if choice.get("none"):
+            return None
+        if "import" in choice:
+            return layouts.imported(str(choice.get("import") or ""), target)
+        catalog = store.catalog()
+        uuid = str(choice.get("uuid") or "")
+        found = catalog.layouts.get(uuid)
+        if found is not None and found.target != target:
+            raise LayoutError(f"这个布局是给「{nxtheme.target_label(found.target)}」用的")
+        choices = choice.get("choices") if isinstance(choice.get("choices"), dict) else {}
+        return layouts.build(catalog, uuid, choices)
+    except LayoutError as exc:
+        raise ScreenError(str(exc)) from None
+
+
+def _prune_dirs(sd: str, rels: list[str]) -> None:
+    """删完文件后把空了的文件夹也删掉（到 atmosphere/contents 为止）。"""
+    stop = os.path.normcase(os.path.abspath(os.path.join(sd, *CONTENTS.split("/"))))
+    for folder in sorted({os.path.dirname(os.path.abspath(history.inside(sd, r))) for r in rels}, key=len, reverse=True):
+        while os.path.normcase(folder).startswith(stop + os.sep):
+            try:
+                os.rmdir(folder)
+            except OSError:
+                break
+            folder = os.path.dirname(folder)
+
+
+def _write(sd: str, card: dict, item_id: str, title: str, writes: list[tuple[str, str, bytes | None]]) -> dict:
     recorder = history.Recorder(sd, {"key": card["key"], "label": card["label"]}, item_id, title)
     try:
         for kind, rel, data in writes:
             if kind == "region":
                 recorder.keep_region(rel, splash.OFFSET, splash.SIZE)
                 history.write_region(sd, rel, splash.OFFSET, data)
+            elif kind == "remove":
+                recorder.keep_file(rel)
+                history.remove_file(sd, rel)
             else:
                 recorder.keep_file(rel)
                 history.write_file(sd, rel, data)
     except BaseException:
         recorder.rollback()
         raise
-    record = recorder.commit("、".join(rel for _, rel, _ in writes))
+    removed = [rel for kind, rel, _ in writes if kind == "remove"]
+    if removed:
+        _prune_dirs(sd, removed)
+        detail = f"删掉 {len(removed)} 个文件"
+    else:
+        detail = "、".join(rel for _, rel, _ in writes)
+    record = recorder.commit(detail)
     if item_id == SPLASH:
         remember_splash(card["key"], writes[0][2])
     return record

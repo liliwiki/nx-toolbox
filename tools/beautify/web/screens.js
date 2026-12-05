@@ -13,7 +13,7 @@ VIEW.screens = pg => {
 };
 
 function paintEmpty(pg) {
-  pg.innerHTML = `<div><h2>美化</h2><p class="lead">换开机画面、hekate 背景和启动项图标，给主题换背景。选好图片直接写进存储卡，不用自己找位置。</p></div>
+  pg.innerHTML = `<div><h2>美化</h2><p class="lead">换开机画面、hekate 背景和启动项图标，做主题、给主题换背景和布局。选好图片直接写进存储卡，不用自己找位置。</p></div>
     <div class="card empty"><div class="slot">${ic('sd', 48)}</div><div><h3>${S.notice ? esc(S.notice) : '正在等待存储卡…'}</h3><p class="muted" style="margin-top:4px">${S.notice ? '正在等待存储卡…' : '会自动识别，不用点刷新。'}</p></div>
       <button class="btn" id="manual">手动选择文件夹…</button></div>
     ${S.cards.length ? `<div class="sec">检测到的存储卡</div><div class="card">${S.cards.map((c, i) => `<button class="pick" data-i="${i}"><span class="gi">${ic('sd')}</span><div style="flex:1"><strong style="font-weight:500">${esc(c.label)}</strong><div class="small muted">${esc(c.letter)}${c.fs ? ' · ' + esc(c.fs) : ''}</div></div><span class="small faint">已用 ${c.used_gb} / ${c.total_gb} GB</span>${ic('chev', 16)}</button>`).join('')}</div>` : ''}
@@ -35,12 +35,16 @@ function paintSections() {
   box.innerHTML = (reverted ? `<div class="banner"><div><strong>大气层开机画面被还原了</strong><span class="small muted">多半是换包时被新的 package3 覆盖了。可以把上次的图重新写进去。</span></div>
       <button class="btn" id="forget">不用了</button><button class="btn pri" id="reapply">重新写入</button></div>` : '')
     + S.data.sections.map(sec => {
-      const icons = sec.items.filter(i => i.shape === 'square'), wide = sec.items.filter(i => i.shape !== 'square');
+      const icons = sec.items.filter(i => i.shape === 'square'), acts = sec.items.filter(i => i.shape === 'action');
+      const wide = sec.items.filter(i => i.shape !== 'square' && i.shape !== 'action');
       return `<div class="sec">${esc(sec.title)}<span>${esc(sec.desc)}</span></div>
         ${wide.length ? `<div class="grid">${wide.map(tile).join('')}</div>` : ''}
-        ${icons.length ? `<div class="grid sq">${icons.map(tile).join('')}</div>` : ''}`;
+        ${icons.length ? `<div class="grid sq">${icons.map(tile).join('')}</div>` : ''}
+        ${acts.map(actRow).join('')}`;
     }).join('');
   $$('.scr', box).forEach(b => b.onclick = () => { const item = findItem(b.dataset.id); if (item && item.ok) openEditor(item); });
+  $$('[data-act]', box).forEach(b => b.onclick = () => restoreDefault(findItem(b.dataset.act)));
+  $$('[data-undo]', box).forEach(b => b.onclick = () => { const item = findItem(b.dataset.undo); if (item) undoRecord(item.last, item.title); });
   if (reverted) {
     $('#reapply').onclick = reapplySplash;
     $('#forget').onclick = async () => { await api.forget_splash(S.card.path); load(false); };
@@ -56,6 +60,27 @@ function tile(item) {
     <div class="shot ${item.shape === 'square' ? 'checker' : ''}"></div>
     <div><strong title="${esc(item.title)}">${esc(item.title)}</strong><span class="d" title="${esc(item.desc)}">${esc(off ? item.reason : item.desc)}</span></div>
     <div class="row">${tag}${item.notes.length && !off ? `<span class="tag" title="${esc(item.notes.join('\n'))}">说明</span>` : ''}</div></button>`;
+}
+
+/* 不换图的操作（恢复系统默认主题）：一行说明加按钮 */
+function actRow(item) {
+  const tag = item.tag ? `<span class="tag ${esc(item.tag.kind || '')}">${esc(item.tag.text)}</span>` : '';
+  return `<div class="card act"><div><strong>${esc(item.title)}</strong><span class="small muted">${esc(item.ok ? item.desc : item.reason)}</span></div>${tag}
+    ${item.last ? `<button class="btn txt" data-undo="${esc(item.id)}">撤销上次恢复</button>` : ''}
+    <button class="btn" data-act="${esc(item.id)}" ${item.ok ? '' : 'disabled'}>恢复默认…</button></div>`;
+}
+
+async function restoreDefault(item) {
+  if (!item || !item.ok || S.job) return;
+  if (!await ask({ title: '恢复系统默认主题？', danger: true, ok: '恢复默认',
+    body: `会删掉 NXThemes Installer 装到系统上的 ${item.files} 个文件，主机重启后主菜单、锁屏等界面变回系统自带的样子。<p style="margin-top:8px">卡上 themes 文件夹里的主题不受影响，之后还能重新安装；删掉的文件也会备份，可以在「修改记录」里撤销。</p>` })) return;
+  S.job = true;
+  let r;
+  try { r = await api.apply(S.card.path, item.id, {}); }
+  finally { S.job = false; }
+  if (r.error) { tell('没能恢复', esc(r.error)); return; }
+  toast(`已恢复系统默认主题（${r.record.detail}），重启主机后生效`);
+  await afterChange();
 }
 
 function paintThumb(id) {

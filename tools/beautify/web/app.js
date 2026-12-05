@@ -1,5 +1,5 @@
 /* 美化：页面状态、框架、存储卡、启动。
-   其余几个文件：screens.js 界面一览，editor.js 替换窗口（选图、裁剪、写入），history.js 修改记录。 */
+   其余几个文件：screens.js 界面一览，editor.js 替换窗口（选图、裁剪、写入），layouts.js 主题的布局，history.js 修改记录。 */
 
 let api;
 const S = { page: 'screens', cards: [], card: null, data: null, thumbs: new Map(), gen: 0, notice: '', skip: null, job: false, opts: {} };
@@ -58,7 +58,7 @@ async function load(thumbs = true) {
 
 /* 缩略图一个个读，读到一个换上一个。旧格式的主题要解压，慢的不挡住快的 */
 async function loadThumbs(card, gen) {
-  const items = (S.data?.sections || []).flatMap(s => s.items).filter(i => !i.soon && !i.new && !S.thumbs.has(i.id) && (i.ok || i.file));
+  const items = (S.data?.sections || []).flatMap(s => s.items).filter(i => !i.soon && !i.new && i.shape !== 'action' && !S.thumbs.has(i.id) && (i.ok || i.file));
   for (const item of items) {
     if (S.card !== card || S.gen !== gen) return;
     const t = await api.thumb(card.path, item.id);

@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import threading
 
-from core import card, history, screens
+from core import card, history, images, screens, store
+from core.layouts import LayoutError
 from core.screens import ScreenError
 from nxsdk import api
-from nxsdk.api import BaseApi
+from nxsdk.api import BaseApi, Job
 
 TOOL_ID = "beautify"
 TOOL_NAME = "美化"
@@ -22,6 +23,7 @@ class Api(BaseApi):
     def __init__(self, ctx) -> None:
         super().__init__(ctx)
         self._lock = threading.Lock()           # 同一时间只写一样东西
+        self._store_job: Job | None = None      # 正在下载布局包
 
     # ---- 存储卡 ----
 
@@ -103,6 +105,64 @@ class Api(BaseApi):
     def forget_splash(self, path: str) -> dict:
         screens.remember_splash(card.key(path), None)
         return {"ok": True}
+
+    # ---- 布局商店 ----
+
+    def store_state(self) -> dict:
+        """本地有没有布局包、要不要问一下下载站有没有新的，以及正在进行的下载。"""
+        return {**store.state(), "job": self.store_job()}
+
+    def store_check(self) -> dict:
+        try:
+            return {"newer": store.check()}
+        except OSError as exc:
+            return {"error": f"连不上下载站：{api.explain(exc)}"}
+
+    def store_update(self) -> dict:
+        if self._store_job is not None and self._store_job.snapshot()["running"]:
+            return {"ok": True}
+
+        def work(job: Job) -> dict:
+            job.step("下载布局")
+
+            def progress(done: int, total: int) -> None:
+                detail = f"{done / 1048576:.1f} / {total / 1048576:.1f} MB" if total else f"{done / 1048576:.1f} MB"
+                job.progress(done / total if total else 0.0, detail)
+
+            store.download(progress, job.check)
+            count = len(store.catalog().layouts)
+            api.oplog_add(TOOL_NAME, "更新布局商店", f"{count} 个布局")
+            return {"count": count}
+
+        self._store_job = Job("下载布局", ["下载布局"]).start(work)
+        return {"ok": True}
+
+    def store_job(self) -> dict | None:
+        return self._store_job.snapshot() if self._store_job is not None else None
+
+    def store_cancel(self) -> dict:
+        if self._store_job is not None:
+            self._store_job.cancel()
+        return {"ok": True}
+
+    def store_layouts(self, target: str) -> dict:
+        """一个界面的全部布局，每个带上它能用的可选项（这个界面共用的加上它自己的）。"""
+        try:
+            catalog = store.catalog()
+        except LayoutError as exc:
+            return {"error": str(exc)}
+        except Exception as exc:
+            return {"error": api.report(exc, "读布局包")}
+        items = [{**l.public(), "options": [o.public() for o in catalog.options(l)]} for l in catalog.for_target(target)]
+        return {"layouts": items, "commit": catalog.commit[:7], "fetched": store.state()["fetched"]}
+
+    def store_overlay(self, uuid: str, scheme: str = "dark") -> dict:
+        """布局的预览图：一张盖在背景上的透明 PNG。"""
+        try:
+            data = store.overlay(uuid, "light" if scheme == "light" else "dark")
+        except LayoutError:
+            data = None
+        return {"src": images.data_uri("image/png", data)} if data else {}
 
     # ---- 修改记录 ----
 

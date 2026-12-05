@@ -30,8 +30,13 @@ def temp_dir(test, prefix: str) -> Path:
     return folder
 
 
+_loaded: dict = {}
+
+
 def load_tool(tool_id: str):
-    """像真实运行时一样加载一个工具的接口对象。一个进程里只加载一个工具。"""
+    """像真实运行时一样加载一个工具的接口对象。一个进程里只加载一个工具；同一个工具的几个测试文件共用一个。"""
+    if tool_id in _loaded:
+        return _loaded[tool_id]
     import host
     from nxsdk.api import Context
     tool = next(t for t in host.read_tools() if t["id"] == tool_id)
@@ -39,6 +44,7 @@ def load_tool(tool_id: str):
     # 像关窗口一样收尾（换包会在这时关掉并删除下载缓存里的 using.lock）。
     # atexit 后登记的先执行，所以它在删临时数据目录之前跑；不收尾的话这个文件还开着，目录删不掉。
     atexit.register(api._shutdown)
+    _loaded[tool_id] = api
     return api
 
 
