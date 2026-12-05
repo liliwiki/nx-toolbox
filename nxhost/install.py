@@ -247,6 +247,7 @@ def unregister() -> None:
 def remove_folder_after_exit(folder: Path) -> None:
     """卸载程序自己就在这个文件夹里运行，要等它退出之后才删得掉。"""
     # 每隔一秒试一次，删掉了就结束；最多试 REMOVE_TRIES 次。整条命令用字符串传，免得路径的引号被转义
-    attempt = f'ping -n 2 127.0.0.1 >nul & rmdir /s /q "{folder}" 2>nul & if not exist "{folder}" exit /b 0'
+    # 不写 >nul：有些电脑的 NUL 设备被禁用，重定向会失败、ping 跟着不执行，就没了等待。窗口本来就隐藏，输出不用管
+    attempt = f'ping -n 2 127.0.0.1 & rmdir /s /q "{folder}" & if not exist "{folder}" exit /b 0'
     command = f'cmd /c "for /l %i in (1,1,{REMOVE_TRIES}) do ({attempt})"'
     subprocess.Popen(command, cwd=folder.parent, close_fds=True, creationflags=CREATE_NO_WINDOW)

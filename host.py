@@ -17,6 +17,7 @@ import argparse
 import base64
 import ctypes
 import importlib.util
+import io
 import json
 import os
 import re
@@ -27,6 +28,24 @@ import threading
 from pathlib import Path
 
 FROZEN = getattr(sys, "frozen", False)
+
+
+class _NullStream(io.TextIOBase):
+    """什么都不写的输出流。不用 os.devnull：有些电脑的 NUL 设备被禁用了，打开 'nul' 会直接报错。"""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        return len(s)
+
+
+# 打包成无控制台程序后 stdout/stderr 是 None，pywebview 会自己去打开 os.devnull 补上，
+# NUL 坏掉的电脑上就会在 import webview 时崩。这里先补好，它就不会再去碰 'nul'
+if sys.stdout is None:
+    sys.stdout = _NullStream()
+if sys.stderr is None:
+    sys.stderr = _NullStream()
 SOURCE_DIR = Path(__file__).resolve().parent
 HOME = Path(sys.executable).parent if FROZEN else SOURCE_DIR      # 安装文件夹：NXToolbox.exe 所在的位置
 BASE = Path(getattr(sys, "_MEIPASS", SOURCE_DIR))                 # 界面、工具、app.json 所在的位置（打包后是 _internal）
