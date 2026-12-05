@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -57,8 +59,25 @@ def _same(a: dict, b: dict) -> bool:
     return a.get("size") == b.get("size") and a.get("modified") == b.get("modified")
 
 
+_NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, ssl.SSLError, ConnectionError)
+
+
+def _network_error(exc: BaseException) -> OSError:
+    """连不上、超时、断线换成这个工具自己的说法：通用的说法会让人去设置里改下载地址，这里没有这个设置。"""
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, ssl.SSLError):
+        return OSError("和下载站的安全连接没建立起来。请检查电脑的日期和时间是否正确，或者换个网络再试")
+    if isinstance(reason, TimeoutError):
+        return OSError("连接下载站超时，请检查网络后重试")
+    if isinstance(reason, (ConnectionResetError, ConnectionAbortedError)):
+        return OSError("和下载站的连接断开了，请检查网络后重试")
+    if isinstance(reason, socket.gaierror):
+        return OSError("找不到下载站，请检查网络后重试")
+    return OSError("连不上下载站，请检查网络后重试")
+
+
 def _open(req: urllib.request.Request, timeout: float):
-    """连下载站。HTTP 出错时换成这个工具自己的说法（通用的说法会让人去设置里改下载地址，这里没有这个设置）。"""
+    """连下载站。出错时换成这个工具自己的说法。"""
     try:
         return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
@@ -66,6 +85,8 @@ def _open(req: urllib.request.Request, timeout: float):
         if exc.code == 404:
             raise OSError("下载站上暂时没有布局包，请过段时间再试") from None
         raise OSError(f"下载站出了问题（{exc.code}），请过一会儿再试") from None
+    except _NETWORK_ERRORS as exc:
+        raise _network_error(exc) from exc
 
 
 def state() -> dict:
@@ -99,7 +120,10 @@ def download(progress, check_cancel) -> None:
             total, done = remote["size"], 0
             while True:
                 check_cancel()
-                block = resp.read(BLOCK)
+                try:
+                    block = resp.read(BLOCK)
+                except _NETWORK_ERRORS as exc:
+                    raise _network_error(exc) from exc
                 if not block:
                     break
                 done += len(block)

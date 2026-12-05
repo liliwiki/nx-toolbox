@@ -52,6 +52,26 @@ function layoutPanel(el, { item, target, background, onChange }) {
 
   /* ---- 可选项 ---- */
   const numText = n => String(+(+n).toFixed(4));
+  /* 填的值不对时返回原因（和后端 layouts._parse_input 的说法一样），没问题返回空字符串 */
+  function badValue(o, v) {
+    if (v === undefined) return '';
+    const ranged = o.low !== null && o.low !== undefined;
+    if (o.kind === 'INTEGER' || o.kind === 'DECIMAL') {
+      const s = String(v).trim(), n = Number(s);
+      if (!s || !Number.isFinite(n)) return `「${o.name}」要填一个数字`;
+      if (o.kind === 'INTEGER' && !Number.isInteger(n)) return `「${o.name}」要填整数`;
+      if (ranged && (n < o.low || n > o.high)) return `「${o.name}」要在 ${numText(o.low)} 到 ${numText(o.high)} 之间`;
+    } else if (o.kind === 'STRING' && ranged) {
+      const len = [...String(v)].length;
+      if (len < o.low || len > o.high) return `「${o.name}」要 ${numText(o.low)} 到 ${numText(o.high)} 个字`;
+    }
+    return '';
+  }
+  function mark(input, o) {
+    const bad = !input.disabled && !!badValue(o, input.value);
+    input.classList.toggle('bad', bad);
+    if (bad) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+  }
   function optHtml(o, i) {
     const v = choice.choices[o.key], name = esc(o.name);
     if (o.kind === 'TOGGLE') return `<div class="opt"><span>${name}</span><button class="sw" role="switch" aria-checked="${!!v}" aria-label="${name}" data-i="${i}"></button></div>`;
@@ -77,7 +97,7 @@ function layoutPanel(el, { item, target, background, onChange }) {
       const o = list[+c.dataset.i];
       if (o.kind === 'TOGGLE') c.onclick = () => { const on = c.getAttribute('aria-checked') !== 'true'; c.setAttribute('aria-checked', on); if (on) choice.choices[o.key] = true; else delete choice.choices[o.key]; };
       else if (o.kind === 'SELECT') c.onchange = () => { if (c.value) choice.choices[o.key] = c.value; else delete choice.choices[o.key]; };
-      else c.oninput = () => { choice.choices[o.key] = c.value; };
+      else c.oninput = () => { choice.choices[o.key] = c.value; mark(c, o); };
     });
     $$('[data-t]', opts).forEach(t => t.onclick = () => {
       const o = list[+t.dataset.t], input = $(`[data-i="${t.dataset.t}"]`, opts), on = t.getAttribute('aria-checked') !== 'true';
@@ -86,6 +106,7 @@ function layoutPanel(el, { item, target, background, onChange }) {
         if (!input.value) input.value = o.kind === 'COLOR' ? '#ffffff' : o.kind === 'STRING' ? '' : numText(o.low ?? 0);
         choice.choices[o.key] = input.value; input.focus();
       } else delete choice.choices[o.key];
+      mark(input, o);
     });
   }
 
@@ -238,9 +259,12 @@ function layoutPanel(el, { item, target, background, onChange }) {
   async function importFile(f) {
     if (f.size > 4 * 1024 * 1024) { toast('这个文件太大了，不像布局'); return; }
     const text = await f.text();
-    let d;
-    try { d = JSON.parse(text); } catch (e) { toast('这个文件不是布局（读不出 JSON）'); return; }
-    if (!d || !Array.isArray(d.Files)) { toast('这个文件不是布局（没有 Files）'); return; }
+    // 在这里就检查是不是布局、是不是给这个界面用的，不用等到写入才报错
+    const r = await api.check_layout_file(text, target);
+    if (r.error) { toast(r.error); return; }
+    if (pk.hidden) return;
+    let d = {};
+    try { d = JSON.parse(text) || {}; } catch (e) { /* Python 认得的写法（比如 NaN）这里不一定认得，只是拿不到名字 */ }
     closePicker();
     set({ mode: 'import', text, name: d.PatchName || f.name.replace(/\.json$/i, '') });
   }
@@ -253,6 +277,15 @@ function layoutPanel(el, { item, target, background, onChange }) {
       if (choice.mode === 'none') return { none: true };
       if (choice.mode === 'import') return { import: choice.text };
       return { uuid: choice.layout.uuid, choices: { ...choice.choices } };
+    },
+    /* 写入前检查可选项：第一个填得不对的，给出原因和它的输入框 */
+    problem() {
+      if (choice.mode !== 'store') return null;
+      for (const [i, o] of choice.layout.options.entries()) {
+        const msg = badValue(o, choice.choices[o.key]);
+        if (msg) return { msg, input: $(`[data-i="${i}"]`, opts) };
+      }
+      return null;
     },
     setTarget(t) { target = t; if (choice.mode === 'store' || choice.mode === 'import') set({ mode: 'none' }); },
     picking: () => !pk.hidden,

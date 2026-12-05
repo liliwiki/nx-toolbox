@@ -199,6 +199,13 @@ class Merge(unittest.TestCase):
         with self.assertRaises(LayoutError):
             layouts.imported("{}", "home")
 
+    def test_api_checks_imported_file_before_writing(self):
+        text = json.dumps({"PatchName": "Mine", "TargetName": "ResidentMenu.szs", "Files": []})
+        self.assertEqual(api.check_layout_file(text, "home"), {"ok": True})
+        self.assertIn("主菜单", api.check_layout_file(text, "lock")["error"])          # 选文件时就说出是给哪个界面的
+        self.assertIn("error", api.check_layout_file("not json", "home"))
+        self.assertIn("error", api.check_layout_file(None, "home"))
+
 
 class ThemeLayouts(unittest.TestCase):
     LAYOUT = Built(b'{"PatchName": "L", "Files": []}', b'{"PatchName": "C"}', "L by x")
@@ -285,6 +292,45 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(LayoutError):
             store.download(lambda *a: None, lambda: None)
         self.assertEqual(store.ZIP.read_bytes(), before)
+        self.assertEqual([p.name for p in store.DIR.iterdir() if p.name.endswith(".part")], [])
+
+    def test_network_errors_do_not_point_to_settings(self):
+        """连不上、超时、下到一半断开：说下载站连不上，不提"到设置里改下载地址"（美化工具没有这个设置）。"""
+        import socket
+        import urllib.error
+        from unittest import mock
+
+        from nxsdk.api import explain
+
+        refused = urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
+        cases = [(refused, "连不上下载站"), (urllib.error.URLError(socket.timeout("timed out")), "超时"),
+                 (urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed")), "找不到下载站"),
+                 (TimeoutError("timed out"), "超时")]
+        for exc, words in cases:
+            with self.subTest(exc=exc), mock.patch.object(store.urllib.request, "urlopen", side_effect=exc):
+                for call in (store.check, lambda: store.download(lambda *a: None, lambda: None)):
+                    with self.assertRaises(OSError) as caught:
+                        call()
+                    shown = explain(caught.exception)
+                    self.assertIn(words, shown)
+                    self.assertNotIn("设置", shown)
+                checked = api.store_check()["error"]
+                self.assertIn(words, checked)
+                self.assertNotIn("设置", checked)
+
+        class Dropped(io.BytesIO):                                          # 连上了，下到一半超时
+            headers = {"Content-Length": "100"}
+
+            def read(self, *a):
+                raise TimeoutError("timed out")
+
+            def __enter__(self):
+                return self
+
+        with mock.patch.object(store.urllib.request, "urlopen", return_value=Dropped()):
+            with self.assertRaises(OSError) as caught:
+                store.download(lambda *a: None, lambda: None)
+        self.assertEqual(explain(caught.exception), "连接下载站超时，请检查网络后重试")
         self.assertEqual([p.name for p in store.DIR.iterdir() if p.name.endswith(".part")], [])
 
     def test_catalog_without_download(self):

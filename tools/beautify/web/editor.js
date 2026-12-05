@@ -34,7 +34,8 @@ function openEditor(item) {
     ${layRow}${form}${notes}${tip ? `<p class="small muted">${tip}</p>` : ''}</div>
     ${isTheme ? '<div class="picker" id="picker" hidden></div>' : ''}
     <input type="file" id="file" accept="image/*" hidden>`;
-  const foot = `${item.last ? `<button class="btn txt" id="undo">撤销上次替换</button><span class="sp"></span>` : ''}
+  // 新建主题的"上次"是上一个新建的主题，在这里撤销会删掉它，容易误点；要撤销去修改记录里
+  const foot = `<div class="ed-err" id="edErr" role="alert" hidden></div>${item.last && !isNew ? `<button class="btn txt" id="undo">撤销上次替换</button><span class="sp"></span>` : ''}
     <button class="btn" data-x>取消</button><button class="btn pri" id="write" disabled>写入存储卡</button>`;
 
   sheet({
@@ -46,7 +47,10 @@ function openEditor(item) {
       let shown = false;
       // 主题：有新图或者布局变了就能写；新建主题背景和布局至少要有一样
       const canWrite = () => crop.loaded() || (lay ? lay.changed() : false);
-      const refresh = () => { $('#write', el).disabled = !canWrite(); };
+      // 写入失败的原因显示在按钮上方：另开提示框会替掉这个窗口，选好的图片、布局就都没了
+      const errBox = $('#edErr', el);
+      const showErr = msg => { errBox.textContent = msg; errBox.hidden = false; };
+      const refresh = () => { $('#write', el).disabled = !canWrite(); errBox.hidden = true; };
       const lay = isTheme ? layoutPanel(el, {
         item, target: isNew ? 'home' : item.target, onChange: refresh,
         background() {
@@ -89,6 +93,9 @@ function openEditor(item) {
 
       $('#write', el).onclick = async () => {
         if (S.job || !canWrite()) return;
+        errBox.hidden = true;
+        const bad = lay && lay.problem();
+        if (bad) { showErr(bad.msg); bad.input?.focus(); return; }
         const btn = $('#write', el), payload = {};
         if (isTheme) {
           if (crop.loaded()) payload.jpeg = crop.jpeg();
@@ -100,7 +107,7 @@ function openEditor(item) {
         let r;
         try { r = await api.apply(S.card.path, item.id, payload); }
         finally { S.job = false; }
-        if (r.error) { btn.disabled = false; btn.textContent = '写入存储卡'; tell('没能写入', esc(r.error)); return; }
+        if (r.error) { btn.disabled = false; btn.textContent = '写入存储卡'; showErr(`没能写入：${r.error}`); return; }
         if (isNew) S.opts.author = payload.author;
         document.removeEventListener('paste', onPaste);
         close();

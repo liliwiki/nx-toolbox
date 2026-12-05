@@ -87,6 +87,8 @@ select.inp{appearance:auto;padding:0 6px}
 .opt select.inp{width:190px}
 .opt .clr{width:44px;height:28px;padding:0;border:1px solid var(--line);border-radius:6px;background:none}
 .opt :disabled{opacity:.45}
+.opt .inp.bad{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
+.ed-err{flex:1 1 100%;padding:8px 12px;border-radius:8px;font-size:13px;color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent)}
 
 /* 选布局 */
 .picker{display:flex;flex-direction:column;gap:12px;min-height:0}

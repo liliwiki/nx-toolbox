@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 
-from core import card, history, images, screens, store
+from core import card, history, images, layouts, screens, store
 from core.layouts import LayoutError
 from core.screens import ScreenError
 from nxsdk import api
@@ -116,7 +116,7 @@ class Api(BaseApi):
         try:
             return {"newer": store.check()}
         except OSError as exc:
-            return {"error": f"连不上下载站：{api.explain(exc)}"}
+            return {"error": api.explain(exc)}
 
     def store_update(self) -> dict:
         if self._store_job is not None and self._store_job.snapshot()["running"]:
@@ -155,6 +155,14 @@ class Api(BaseApi):
             return {"error": api.report(exc, "读布局包")}
         items = [{**l.public(), "options": [o.public() for o in catalog.options(l)]} for l in catalog.for_target(target)]
         return {"layouts": items, "commit": catalog.commit[:7], "fetched": store.state()["fetched"]}
+
+    def check_layout_file(self, text: str, target: str) -> dict:
+        """导入 layout.json 时先检查一遍（是不是布局、是不是给这个界面用的），不用等到写入才报错。"""
+        try:
+            layouts.imported(str(text or ""), str(target or ""))
+        except LayoutError as exc:
+            return {"error": str(exc)}
+        return {"ok": True}
 
     def store_overlay(self, uuid: str, scheme: str = "dark") -> dict:
         """布局的预览图：一张盖在背景上的透明 PNG。"""
