@@ -3,7 +3,7 @@
 
 let api;
 /* phase：old 选旧卡 → loading → info 看旧卡、选去处 → target 确认新卡 → run → saved 存好了，等新卡 / done */
-const S = { page: 'move', phase: 'old', cards: [], src: null, info: null, stage: null, target: null, sizes: {}, done: null, run: null, running: false, R: { phase: 'pick' }, job: false, paused: false, opts: {}, notice: '' };
+const S = { page: 'move', phase: 'old', cards: [], src: null, info: null, stage: null, target: null, sizes: {}, done: null, run: null, running: false, sys: false, R: { phase: 'pick' }, job: false, paused: false, opts: {}, notice: '' };
 const VIEW = {};
 const POLL_CARDS_MS = 1500, GB = 1073741824;
 const KIND = { emummc: '虚拟系统', emufile: '虚拟系统', linux: 'Linux', android: 'Android' };
@@ -22,9 +22,10 @@ const cardLine = c => `${gb(c.size)}${c.letters && c.letters.length ? ' · ' + c
 
 /* ---------- 框架 ---------- */
 function reset(notice = '') { S.phase = 'old'; S.src = S.info = S.target = S.done = null; S.sizes = {}; S.notice = notice; }
-const { drawSide, draw, follow } = toolShell({ state: S, api: () => api, brand: '换卡', views: VIEW,
-  pages: [{ id: 'move', name: '换卡', title: '换卡', icon: 'sd' }, { id: 'resize', name: '调整分区', title: '调整分区', icon: 'layers' },
-    { id: 'settings', name: '设置', title: '设置', icon: 'gear', bottom: true }],
+/* S.sys：改动系统的功能（调整虚拟系统大小、删除分区、「调整分区」页）以后放到「系统工具」，后端 SYSTEM_EDIT 关着时这里都不显示 */
+const PAGES = [{ id: 'move', name: '换卡', title: '换卡', icon: 'sd' }, { id: 'resize', name: '调整分区', title: '调整分区', icon: 'layers' },
+  { id: 'settings', name: '设置', title: '设置', icon: 'gear', bottom: true }];
+const { drawSide, draw, follow } = toolShell({ state: S, api: () => api, brand: '换卡', views: VIEW, pages: PAGES,
   back: () => S.running ? '' : S.page === 'move' ? BACK[S.phase] : S.page === 'resize' ? RBACK[S.R.phase] : '',
   onBack: () => {
     if (S.page === 'resize') { S.R = { phase: 'pick' }; draw(); return; }
@@ -91,6 +92,8 @@ window.addEventListener('pywebviewready', async () => {
   const info = await api.ready();
   applyTheme(info.settings.theme);
   S.opts = await api.options();
+  S.sys = !!(await api.features()).system_edit;
+  if (!S.sys) PAGES.splice(PAGES.findIndex(p => p.id === 'resize'), 1);
   if (!info.admin) S.notice = '没有管理员权限，读不了存储卡。请从工具箱首页打开换卡。';
   drawSide(); draw(); watchCards();
 });

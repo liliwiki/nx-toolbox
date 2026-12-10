@@ -56,13 +56,16 @@ function viewInfo(pg) {
 const STEP = 256 * 1048576;        // 滑杆一格 256 MB
 const DOT = { emummc: 'c-emummc', emufile: 'c-emummc', linux: 'c-linux', android: 'c-android' };
 /* 卡上所有分区：放文件的空间自动算；虚拟系统可以调大小；能删的可以删（大小调成 0）。
+   S.sys 关着时（改动系统的功能放到以后的「系统工具」）只列出来，原样搬，不能调也不能删。
    t 是 check 的结果，sizes 是现在选的（id → 字节），onChange(新的 sizes) 由页面去重新检查 */
 function partsList(t, sizes, onChange) {
   const rows = t.parts.map(g => {
     const gone = !g.new_bytes, changed = g.new_bytes !== g.bytes;
-    let sub = `原来 ${gb(g.bytes)}`;
-    if (g.resizable) sub += ` · 系统空间用了 ${gb(g.user_used)}`;
+    let sub = S.sys ? `原来 ${gb(g.bytes)}` : '原样搬过去';
+    if (g.resizable && S.sys) sub += ` · 系统空间用了 ${gb(g.user_used)}`;
     if (g.kind === 'emufile') sub += ' · 在放文件的空间里';
+    if (!S.sys) return `<div class="pr"><div class="hd"><span class="dot ${DOT[g.kind]}"></span>
+      <div class="tt"><strong>${esc(g.label)}</strong><span>${sub}</span></div><span class="v">${gb(g.new_bytes)}</span></div></div>`;
     const min = g.resizable ? Math.ceil(g.min_bytes / STEP) * STEP : 0, max = g.resizable ? Math.max(min, Math.floor(g.max_bytes / STEP) * STEP, g.bytes) : 0;
     const slider = g.resizable && !gone ? `<div class="sz"><input class="range" type="range" min="${min}" max="${max}" step="${STEP}" value="${g.new_bytes}" aria-label="${esc(g.label)}的大小" ${max <= min ? 'disabled' : ''}>
       <div class="ends"><span>最小 ${gb(min)}</span><span>最大 ${gb(max)}</span></div></div>` : '';
@@ -75,7 +78,7 @@ function partsList(t, sizes, onChange) {
       <div class="tt"><strong>${esc(g.label)}</strong><span>${sub}</span></div>
       <span class="v ${gone ? 'del' : ''}" data-v>${gone ? '将删除' : gb(g.new_bytes)}</span><span class="acts">${acts}</span></div>${slider}${hint}</div>`;
   }).join('');
-  const html = `<div class="sec">分区 <span>· 虚拟系统可以调大小，分区可以删除</span></div><div class="card pl">
+  const html = `<div class="sec">分区 <span>· ${S.sys ? '虚拟系统可以调大小，分区可以删除' : '全部原样搬到新卡'}</span></div><div class="card pl">
     <div class="pr"><div class="hd"><span class="dot c-fat"></span><div class="tt"><strong>放文件的空间（FAT32）</strong><span>剩下的空间都给它</span></div><span class="v">${gb(t.fat_bytes)}</span></div></div>${rows}</div>`;
   const bind = root => $$('.pr[data-id]', root).forEach(row => {
     const id = row.dataset.id, g = t.parts.find(x => x.id === id), input = $('.range', row);

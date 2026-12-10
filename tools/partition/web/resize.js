@@ -1,4 +1,5 @@
-/* 调整分区页：单卡调整虚拟系统大小、删掉不要的分区。先存到电脑并核对，再清空重建。 */
+/* 调整分区页：单卡调整虚拟系统大小、删掉不要的分区。先存到电脑并核对，再清空重建。
+   现在隐藏（S.sys / 后端 SYSTEM_EDIT 关着，侧栏不显示这一页），以后放到「系统工具」里。 */
 
 VIEW.resize = pg => S.running ? viewRun(pg) : ({ pick: rPick, loading: viewLoading, edit: rEdit, done: rDone }[S.R.phase](pg));
 function rPick(pg) {

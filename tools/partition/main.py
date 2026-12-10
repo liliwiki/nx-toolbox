@@ -15,6 +15,11 @@ STAGE_FOLDER = "NXToolbox 换卡"                 # 用户选的位置下面再�
 DEFAULTS = {"verify": True, "stage_dir": ""}
 OPTION_KEYS = ("verify",)
 ERRORS = (migrate.MigrateError, layout.LayoutError, disk.DiskError, userfs.UserError)
+# 改动系统的功能以后放进单独的「系统工具」，换卡只管把卡原样搬过去，这些先隐藏、代码留着：
+# 换卡时调整虚拟系统大小、删除虚拟系统/安卓/Linux 分区，以及单卡「调整分区」整页。
+# 关着时页面不显示这些，接口也不接受 sizes。搬到系统工具时从这里顺着 SYSTEM_EDIT 找全部相关代码。
+SYSTEM_EDIT = False
+SYSTEM_EDIT_GONE = "调整分区以后会放到「系统工具」里"
 
 
 class Api(BaseApi):
@@ -30,6 +35,9 @@ class Api(BaseApi):
 
     def options(self) -> dict:
         return self._settings()
+
+    def features(self) -> dict:
+        return {"system_edit": SYSTEM_EDIT}
 
     def set_option(self, key: str, value) -> dict:
         if key not in OPTION_KEYS:
@@ -89,6 +97,7 @@ class Api(BaseApi):
 
     def check(self, source: dict, target_number: int, sizes: dict | None = None) -> dict:
         """新卡行不行；行的话告诉页面它会变成什么样。sizes：分区的 id → 想要的新大小（字节，0 是删掉）。"""
+        sizes = sizes if SYSTEM_EDIT else None
         try:
             target = next((d for d in disk.list_disks() if d["number"] == int(target_number)), None)
             if target is None:
@@ -150,6 +159,7 @@ class Api(BaseApi):
     def start_write(self, source: dict, target_number: int, target_size: int, sizes: dict | None = None) -> dict:
         if self._busy():
             return {"error": "已经有任务在进行"}
+        sizes = sizes if SYSTEM_EDIT else None
         verify = bool(self._settings()["verify"])
         try:
             opened = self._open_source(source)
@@ -175,10 +185,12 @@ class Api(BaseApi):
             return {"error": str(exc)}
         return self._run("写入新卡", steps, work, "，新卡还没写完，重新开始一次即可")
 
-    # ---- 单卡调整：先完整存到电脑并核对，再清空这张卡按新布局写回 ----
+    # ---- 单卡调整：先完整存到电脑并核对，再清空这张卡按新布局写回（SYSTEM_EDIT，现在隐藏） ----
 
     def resize_check(self, number: int, sizes: dict | None = None) -> dict:
         """这张卡按 sizes 重新排会变成什么样，以及电脑上的空间够不够先把它存下来。"""
+        if not SYSTEM_EDIT:
+            return {"error": SYSTEM_EDIT_GONE}
         try:
             number = int(number)
             summary = self._seen.get(number) or self.inspect(number)
@@ -197,6 +209,8 @@ class Api(BaseApi):
             return {"error": str(exc)}
 
     def start_resize(self, number: int, size: int, sizes: dict | None = None) -> dict:
+        if not SYSTEM_EDIT:
+            return {"error": SYSTEM_EDIT_GONE}
         if self._busy():
             return {"error": "已经有任务在进行"}
         number = int(number)

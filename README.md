@@ -69,7 +69,7 @@ nxsdk/             What tools may use: page API base, background jobs, errors an
 launcher/          Launcher page
 ui/                Shared styles and page shell
 tools/swap/        Package swap tool
-tools/partition/   Card migration and repartition tool
+tools/partition/   Card migration tool (repartitioning is hidden for now, moving to a system tool)
 tools/beautify/    Beautify tool (boot splash, hekate, themes)
 build.py           Build and self-test
 tests/             Tests: .venv\Scripts\python tests\run.py
