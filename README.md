@@ -69,8 +69,9 @@ nxsdk/             What tools may use: page API base, background jobs, errors an
 launcher/          Launcher page
 ui/                Shared styles and page shell
 tools/swap/        Package swap tool
-tools/partition/   Card migration tool (repartitioning is hidden for now, moving to a system tool)
+tools/partition/   Card migration tool
 tools/beautify/    Beautify tool (boot splash, hekate, themes)
+drafts/system-tool/ Future system tool: repartitioning code taken out of card migration, not bundled
 build.py           Build and self-test
 tests/             Tests: .venv\Scripts\python tests\run.py
 ```

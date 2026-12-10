@@ -1,4 +1,4 @@
-/* 进度页：换卡和调整分区共用。每一步一行，正在做的那一步显示分区、文件和进度环。 */
+/* 进度页、存到电脑后的选新卡页和完成页。进度页每一步一行，正在做的那一步显示分区、文件和进度环。 */
 
 const RING = '<svg class="ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="tk" cx="12" cy="12" r="9.5" fill="none" stroke-width="2.5"/><circle class="ar" cx="12" cy="12" r="9.5" fill="none" stroke-width="2.5" stroke-linecap="round" transform="rotate(-90 12 12)"/><g class="ok"><circle cx="12" cy="12" r="11" fill="var(--green)"/><path d="m7.5 12.3 3 3 6-6.3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g></svg>';
 function viewRun(pg) {
@@ -15,8 +15,7 @@ function viewRun(pg) {
     <div class="row"><button class="btn" id="pause">暂停</button><button class="btn" id="stop">停止</button><span class="small faint">${esc(j.hint)}</span></div>`;
   $('#pause').onclick = async () => { S.paused = !S.paused; await api.pause(S.paused); $('#pause').textContent = S.paused ? '继续' : '暂停'; pg.classList.toggle('paused', S.paused); };
   $('#stop').onclick = async () => {
-    const body = { '写入新卡': '新卡会停在写了一半的状态，之后重新开始一次即可。旧卡不受影响。',
-      '调整分区': '还在存到电脑时停下，卡不受影响；已经开始重建卡之后停下，卡会停在写了一半的状态，内容都还存在电脑上，可以到「换卡」里写回这张卡。' }[j.title] || '已经存下的部分会留着，下次重新存。';
+    const body = j.title === '写入新卡' ? '新卡会停在写了一半的状态，之后重新开始一次即可。旧卡不受影响。' : '已经存下的部分会留着，下次重新存。';
     if (!await ask({ title: '停止？', body, ok: '停止', danger: true })) return;
     await api.stop();
   };
@@ -87,7 +86,7 @@ function viewSaved(pg) {
 function viewDone(pg) {
   const d = S.done, saved = S.stage && S.stage.saved;
   pg.innerHTML = `${OK_MARK}<div><h1>换好了</h1><p class="lead" style="margin-top:6px">${ejectText(d, '新卡')}旧卡没有被改动，确认新卡没问题之前先别清空它。</p></div>
-    <div class="card"><dl class="kv"><dt>新卡</dt><dd>${esc(d.name)} · ${gb(d.size)} · ${esc(d.letter.replace('\\', ''))}</dd><dt>文件</dt><dd>${fmt(d.files)} 个，${gb(d.bytes)}</dd>${d.parts ? `<dt>分区</dt><dd>搬了 ${d.parts} 个，已核对</dd>` : ''}${d.changed.length ? `<dt>虚拟系统的位置</dt><dd>已经改成新卡上的位置</dd>` : ''}${d.resized ? `<dt>虚拟系统的大小</dt><dd>已经按选的大小重建，${d.verified ? '内容核对过' : '检查过文件夹结构'}</dd>` : ''}${d.deleted ? `<dt>删掉的分区</dt><dd>${d.deleted} 个${d.emu_disabled ? '，虚拟系统已改成不启用' : ''}</dd>` : ''}<dt>放文件的空间</dt><dd>${gb(d.fat_bytes)}</dd></dl></div>
+    <div class="card"><dl class="kv"><dt>新卡</dt><dd>${esc(d.name)} · ${gb(d.size)} · ${esc(d.letter.replace('\\', ''))}</dd><dt>文件</dt><dd>${fmt(d.files)} 个，${gb(d.bytes)}</dd>${d.parts ? `<dt>分区</dt><dd>搬了 ${d.parts} 个，已核对</dd>` : ''}${d.changed.length ? `<dt>虚拟系统的位置</dt><dd>已经改成新卡上的位置</dd>` : ''}<dt>放文件的空间</dt><dd>${gb(d.fat_bytes)}</dd></dl></div>
     ${d.staged && saved ? `<div class="card"><div class="li"><div><strong>电脑上还存着旧卡的内容</strong><span class="d">占 ${gb(saved.copy_bytes)}。确认新卡没问题之后可以删掉。</span></div><button class="btn" id="drop2">删除</button></div></div>` : ''}
     <div class="row"><button class="btn pri big" id="fin">完成</button></div>`;
   $('#fin').onclick = () => { reset(); draw(); };

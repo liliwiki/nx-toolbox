@@ -13,7 +13,7 @@ import host  # noqa: E402
 class RenderTest(unittest.TestCase):
     def test_tool_pages_are_one_piece(self):
         expected = {"swap": ("function paintHero", "function paintGroups", "VIEW.fw", ".grp-h{"),
-                    "partition": ("VIEW.move", "VIEW.resize", "function viewRun", "VIEW.settings", ".stor{")}
+                    "partition": ("VIEW.move", "function viewRun", "VIEW.settings", ".stor{")}
         for tool, names in expected.items():
             with self.subTest(tool=tool):
                 html = host.render_page(host.TOOLS_DIR / tool / "index.html")

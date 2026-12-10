@@ -56,19 +56,9 @@
 .sr.done .ring .ok{opacity:1;transform:none}
 .sr.done .ring .ar,.sr.done .ring .tk{opacity:0}
 .paused .sr.now .ring .ar{stroke:var(--faint)}
-/* 调大小的滑杆 */
-.size{display:grid;gap:8px}
-.size .hd{display:flex;align-items:baseline;gap:8px}
-.size .val{margin-left:auto;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.range{appearance:none;-webkit-appearance:none;width:100%;height:22px;margin:0;background:none;cursor:pointer}
-.range::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(to right,var(--blue) var(--fill-to,0%),var(--fill-h) var(--fill-to,0%))}
-.range::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #00000047,0 0 0 .5px #0000001f;transition:transform .2s var(--ease)}
-.range:active::-webkit-slider-thumb{transform:scale(1.12)}
-.range:disabled{opacity:.45;cursor:default}
-.ends{display:flex;justify-content:space-between;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
 /* 分区列表 */
 .pl{display:grid}
-.pr{display:grid;gap:10px;padding:13px 16px;border-top:1px solid var(--hair);transition:opacity .3s}
+.pr{display:grid;gap:10px;padding:13px 16px;border-top:1px solid var(--hair)}
 .pr:first-child{border-top:0}
 .pr .hd{display:flex;align-items:center;gap:10px}
 .pr .dot{width:10px;height:10px;border-radius:50%;flex:none}
@@ -76,16 +66,6 @@
 .pr .tt strong{display:block;font-weight:500}
 .pr .tt span{display:block;font-size:12px;color:var(--muted)}
 .pr .v{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
-.pr.gone .tt strong,.pr.gone .v{color:var(--faint)}
-.pr.gone .dot{opacity:.35}
-.pr .v.del{color:var(--red);font-weight:500;font-size:13px}
-.pr .acts{display:flex;gap:4px}
-.pr .btn.txt{height:26px}
-.pr .btn.txt.red{color:var(--red)}
-.pr .sz{display:grid;gap:4px;padding-left:20px}
-.pr .hint{font-size:12px;color:var(--muted);padding-left:20px}
-.chg{display:grid;gap:4px;font-size:13px;margin:0;padding-left:18px}
-.chg li.d{color:var(--red)}
 .busy{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid var(--blue);border-top-color:transparent;animation:spin .8s linear infinite;vertical-align:-2px}
 .pick:disabled{opacity:.5;pointer-events:none}
 .navbar .navback[hidden]{display:none}
