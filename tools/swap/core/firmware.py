@@ -9,10 +9,9 @@ import os
 import re
 import shutil
 import urllib.parse
-import urllib.request
 
 from core import source
-from nxhost import shared
+from nxhost import net, shared
 
 FIRMWARE_DIR = shared.LEGACY_DIR / "固件"      # 沿用旧版的位置，之前下载的固件还能用
 ONLINE_URL = "https://download.liliwiki.com/firmware/ns/"
@@ -42,8 +41,7 @@ def total_mb() -> int:
 
 
 def online() -> list[dict]:
-    req = urllib.request.Request(ONLINE_URL, headers={"User-Agent": "Mozilla/5.0 NXToolbox/2.0"})
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with net.open_url(ONLINE_URL, timeout=10) as resp:
         html = resp.read().decode("utf-8", "replace")
     items = []
     for href in dict.fromkeys(re.findall(r'href="([^"]+\.(?:zip|7z|rar))"', html, re.IGNORECASE)):

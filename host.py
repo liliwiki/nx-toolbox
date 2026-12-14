@@ -52,7 +52,7 @@ BASE = Path(getattr(sys, "_MEIPASS", SOURCE_DIR))                 # 界面、工
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-from nxhost import errors, install, procs, shared, update, version
+from nxhost import errors, install, net, procs, shared, update, version
 from nxhost.api import BaseApi, Context
 from nxhost.detect import PROGRAMS, detect
 from nxhost.screen import place as place_window
@@ -163,9 +163,10 @@ class LauncherApi(BaseApi):
 
         def work() -> None:
             try:
+                meter = net.Meter()
+
                 def progress(done: int, total: int) -> None:
-                    self._update.update(frac=done / total if total else 0.0,
-                                        detail=f"{done / 1048576:.1f} / {total / 1048576:.1f} MB")
+                    self._update.update(frac=done / total if total else 0.0, detail=meter.text(done, total))
                 self._installer = update.download(info, progress)
                 self._update.update(state="ready", frac=1.0)
             except Exception as exc:

@@ -2,6 +2,7 @@
 
 - 清单：在线的 zip 用 HTTP Range 只取末尾的目录区，几十 KB 就能知道包里有什么，
   这样点"更新"之前就能算出会改动哪些文件。
+- 联网都经过 nxhost.net：下载站自动选国内或海外线路，连不上换另一条，下载断了接着下。
 - 下载缓存：下载好以后先留着，装失败了重试不用再下一遍。
   装成功了马上删（drop）；失败、停止都留着，同一个窗口里重试直接用。
   关窗口时删掉这个窗口的整个缓存文件夹（close）；程序崩溃或被强制结束没来得及删的，下次打开时清掉（sweep）。
@@ -11,6 +12,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import os
 import shutil
@@ -18,17 +20,14 @@ import struct
 import subprocess
 import tempfile
 import threading
-import urllib.request
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from nxhost import shared
+from nxhost import net, shared
 
 BIN_7Z = Path(__file__).resolve().parent.parent / "bin" / "7z" / "7z.exe"
-USER_AGENT = "NXToolbox/2.0"
 RANGE_BLOCK = 256 * 1024
-DOWNLOAD_BLOCK = 256 * 1024
 ROOT_DIRS = ("atmosphere", "bootloader")
 ROOT_FILE = "payload.bin"
 FIRMWARE_MIN_NCA = 10
@@ -60,12 +59,10 @@ class HttpRangeFile(io.RawIOBase):
 
     def __init__(self, url: str, timeout: float = 20) -> None:
         self._url, self._timeout, self._pos, self._blocks = url, timeout, 0, {}
-        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            self.size = int(resp.headers.get("Content-Length") or 0)
-            self.identity = identity(resp.headers)
-            if resp.headers.get("Accept-Ranges", "").lower() != "bytes" or not self.size:
-                raise OSError("服务器不支持分段读取")
+        info = net.probe(url, timeout)
+        if not info.pop("ranges") or not info["size"]:
+            raise OSError("服务器不支持分段读取")
+        self.size, self.identity = info["size"], info
 
     def seekable(self) -> bool:
         return True
@@ -84,9 +81,7 @@ class HttpRangeFile(io.RawIOBase):
         if index not in self._blocks:
             start = index * RANGE_BLOCK
             end = min(start + RANGE_BLOCK, self.size) - 1
-            req = urllib.request.Request(self._url, headers={"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"})
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                self._blocks[index] = resp.read()
+            self._blocks[index] = net.read_range(self._url, start, end, self._timeout)
         return self._blocks[index]
 
     def read(self, n: int = -1) -> bytes:
@@ -202,23 +197,8 @@ def list_local(path: str) -> Listing:
 
 def download(url: str, dest: str, progress, check) -> dict:
     """progress(已下载字节, 总字节)；check() 在需要取消时抛 Cancelled。
-    返回服务器上这个文件的样子（identity）。没下完整就抛 OSError。"""
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
-    with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
-        info = identity(resp.headers)
-        total = info["size"]
-        done = 0
-        while True:
-            check()
-            block = resp.read(DOWNLOAD_BLOCK)
-            if not block:
-                break
-            out.write(block)
-            done += len(block)
-            progress(done, total)
-    if total and done != total:
-        raise OSError(f"下载不完整（{done / 1048576:.1f} / {total / 1048576:.1f} MB），请检查网络后重试")
-    return info
+    返回服务器上这个文件的样子（identity）。断了会自己接着下，实在下不完整才抛 OSError。"""
+    return net.download_file(url, dest, progress, check)
 
 
 def extract(archive_path: str, dest: str, progress, check) -> None:
@@ -298,20 +278,14 @@ def work_dir() -> str:
     return tempfile.mkdtemp(prefix="x", dir=session_dir())
 
 
-def identity(headers) -> dict:
-    """用来判断服务器上的文件换没换：大小、ETag、最后修改时间。"""
-    return {"size": int(headers.get("Content-Length") or 0), "etag": headers.get("ETag") or "",
-            "modified": headers.get("Last-Modified") or ""}
-
-
 def remote_identity(url: str) -> dict | None:
     """问一下服务器现在的文件是什么样的，问不到返回 None。"""
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=HEAD_TIMEOUT) as resp:
-            return identity(resp.headers)
-    except OSError:
+        info = net.probe(url, HEAD_TIMEOUT)
+    except (OSError, http.client.HTTPException):
         return None
+    info.pop("ranges")
+    return info
 
 
 def _same(saved: dict, now: dict) -> bool:

@@ -9,6 +9,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
+- Downloads pick the download site's line automatically, the same way the site does: mainland China uses the direct line, everywhere else uses the Cloudflare line (`global-download.liliwiki.com`). Users in China behind a proxy who are close to the direct server stay on the direct line.
+- Download progress shows the speed and the time left.
+
+### Changed
+
+- When a line cannot be reached, or a download breaks off, the toolbox switches to the other line and carries on from where it stopped instead of starting over. A file that changed on the server in the meantime is downloaded again from the start, so pieces of two files are never joined.
+- The toolbox no longer sends HEAD requests (the Cloudflare line refuses them); it asks for the first byte instead.
 
 ### Fixed
 
