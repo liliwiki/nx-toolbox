@@ -97,6 +97,7 @@ python -m venv .venv
 
 - 检查更新：读取 `https://download.liliwiki.com/toolbox/version.json`，你选择更新时从同一网站下载安装程序。
 - 在线整合包：你选择在线整合包或固件时，从 `https://download.liliwiki.com/`（整合包和固件）或你填写的地址读取文件清单并下载。
+- 下载线路：从 `download.liliwiki.com` 下载的内容也可能改从海外线路 `https://global-download.liliwiki.com/` 下载。选线路时会问一下 `https://global-download.liliwiki.com/api/line/region` 当前连接来自哪个国家（和下载站网页自己的判断一样），并测一次到国内服务器的延迟。
 - 缺少 WebView2 时，经你同意后用浏览器打开微软的下载地址。
 
 ## 许可证与第三方内容

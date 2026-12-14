@@ -97,6 +97,7 @@ This program does not collect or send personal data. It contacts the network onl
 
 - Update check: reads `https://download.liliwiki.com/toolbox/version.json` and, when you choose to update, downloads the installer from the same site.
 - Online packages: when you choose an online package or firmware, it reads the file list from, and downloads from, `https://download.liliwiki.com/` (packages and firmware) or a URL you enter.
+- Download line: anything from `download.liliwiki.com` may come from its overseas line `https://global-download.liliwiki.com/` instead. To choose, the toolbox asks `https://global-download.liliwiki.com/api/line/region` which country the connection comes from (the same check the download site's own page makes) and times one request to the direct server.
 - When WebView2 is missing, it opens Microsoft's download link in your browser if you agree.
 
 ## License and third-party content

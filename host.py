@@ -55,6 +55,7 @@ if str(BASE) not in sys.path:
 from nxhost import install, update, window
 from nxhost.detect import PROGRAMS, detect
 from nxsdk import api as sdk
+from nxsdk import net
 from nxsdk.api import BaseApi, Context
 
 VERSION = install.read_version(BASE).get("version", "0.0.0")
@@ -164,9 +165,10 @@ class LauncherApi(BaseApi):
 
         def work() -> None:
             try:
+                meter = net.Meter()
+
                 def progress(done: int, total: int) -> None:
-                    self._update.update(frac=done / total if total else 0.0,
-                                        detail=f"{done / 1048576:.1f} / {total / 1048576:.1f} MB")
+                    self._update.update(frac=done / total if total else 0.0, detail=meter.text(done, total))
                 self._installer = update.download(info, progress)
                 self._update.update(state="ready", frac=1.0)
             except Exception as exc:

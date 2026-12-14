@@ -15,6 +15,7 @@ from core import snapshots, source
 from core.plan import (F_COPY, F_DOWNLOAD, F_EXTRACT, R_RESTORE, S_CLEAN, S_DOWNLOAD, S_EXTRACT, S_INSTALL,
                        S_SNAPSHOT, S_VERIFY, Plan)
 from core.rules import NO_SNAPSHOT
+from nxsdk import net
 from nxsdk.api import Cancelled, Job
 
 CRC_BLOCK = 1024 * 1024
@@ -65,8 +66,9 @@ def _get_archive(job: Job, url: str | None, local: str | None, reuse: str | None
     if reuse:
         return reuse
     job.step(step)
+    meter = net.Meter()
     return source.fetch(url, name, lambda done, total: job.progress(
-        done / total if total else 0, f"{done / 1048576:.1f} / {total / 1048576:.1f} MB"), job.check)
+        done / total if total else 0, meter.text(done, total)), job.check)
 
 
 def _extract(job: Job, archive: str, dest: str, url: str | None, check_result) -> None:

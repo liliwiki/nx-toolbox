@@ -544,7 +544,8 @@ class _Handler(SimpleHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        self.server.gets += 1
+        if "Range" not in self.headers:      # 只数真正的下载；问文件信息（nxsdk.net.probe）带 Range: bytes=0-0
+            self.server.gets += 1
         super().do_GET()
 
 
