@@ -123,6 +123,17 @@ function ask({ title, body, ok = '确定', cancel = '取消', danger = false }) 
 }
 const tell = (title, body) => ask({ title, body, ok: '好', cancel: '' });
 
+/* 弹出存储卡：eject(force) 调后端。被别的程序占着时说明可能是谁在用，用户同意了再强制弹出。
+   返回最后一次的结果，用户取消了是 { cancelled: true } */
+async function ejectFlow(eject) {
+  let r = await eject(false);
+  if (!r.busy) return r;
+  if (!await ask({ title: '这张卡正在被别的程序使用', danger: true, ok: '强制弹出', cancel: '先不弹出',
+    body: `常见的是：资源管理器里开着这张卡的窗口、别的程序打开了卡上的文件、杀毒软件或搜索索引正在扫描。关掉它们后再点一次「弹出」就能正常弹出。
+      <p style="margin-top:8px">也可以强制弹出：那些程序手上开着的文件会失效，它们还没保存的内容会丢。工具箱自己写的内容都已经写完了，不受影响。</p>` })) return { ok: false, cancelled: true };
+  return await eject(true);
+}
+
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (sheetClose) $('#scrim [data-x]')?.click(); $$('.menu.show').forEach(m => m.classList.remove('show')); } });
 document.addEventListener('click', e => { if (!e.target.closest('.menu,[data-menu]')) $$('.menu.show').forEach(m => m.classList.remove('show')); });
 document.addEventListener('contextmenu', e => { if (!e.target.closest('input,.sel')) e.preventDefault(); });

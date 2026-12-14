@@ -12,6 +12,7 @@ import ctypes
 import os
 import string
 import struct
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 
@@ -258,19 +259,45 @@ def pc_reason(path: str) -> str | None:
 
 # ---- 弹出 ----
 
-def eject(root: str) -> tuple[bool, str]:
+LOCK_TRIES, LOCK_WAIT = 5, 0.2              # 杀毒软件、索引服务常常只是短暂占用，多试几次
+_IOCTL_STORAGE_MEDIA_REMOVAL = 0x2D4804
+_k32.FlushFileBuffers.argtypes = [wintypes.HANDLE]
+
+
+def eject_volume(root: str, force: bool = False) -> dict:
+    """弹出存储卡，返回 {"ok", "message", "busy"}。
+
+    先把缓存写回卡，再锁住卷（锁得住说明没有别的程序开着卡上的文件）、卸载、弹出。
+    锁不住时 busy 为真；force 为真就像资源管理器的"仍然弹出"那样强制卸载：别的程序手上开着的文件会失效，
+    它们还没写完的内容会丢。"""
     drive = os.path.splitdrive(os.path.abspath(root))[0]
     if os.path.splitdrive(os.path.abspath(root))[1] not in ("\\", "/"):
-        return False, "这是一个文件夹，不是存储卡，不需要弹出"
+        return {"ok": False, "busy": False, "message": "这是一个文件夹，不是存储卡，不需要弹出"}
     handle = open_device(f"\\\\.\\{drive}", GENERIC_READ | GENERIC_WRITE)
     if not handle:
-        return False, f"打不开 {drive}，请确认没有别的程序在用这张卡"
+        return {"ok": False, "busy": False, "message": f"打不开 {drive}，可能已经拔掉了"}
     try:
-        if ioctl(handle, FSCTL_LOCK_VOLUME) is None:
-            return False, "有程序正在使用这张卡，关掉后再试"
+        _k32.FlushFileBuffers(handle)
+        locked = False
+        for _ in range(LOCK_TRIES):
+            if ioctl(handle, FSCTL_LOCK_VOLUME) is not None:
+                locked = True
+                break
+            time.sleep(LOCK_WAIT)
+        if not locked and not force:
+            return {"ok": False, "busy": True, "message": "有程序正在使用这张卡"}
         ioctl(handle, FSCTL_DISMOUNT_VOLUME)
+        if not locked:
+            ioctl(handle, FSCTL_LOCK_VOLUME)            # 卸载之后别的程序的句柄都失效了，通常就锁得住了
+        ioctl(handle, _IOCTL_STORAGE_MEDIA_REMOVAL, b"\x00")
         if ioctl(handle, _IOCTL_STORAGE_EJECT_MEDIA) is not None:
-            return True, f"{drive} 已安全弹出"
-        return False, f"弹出失败（错误 {ctypes.get_last_error()}）"
+            return {"ok": True, "busy": False, "message": f"{drive} 已{'安全' if locked else '强制'}弹出"}
+        return {"ok": False, "busy": False, "message": f"弹出失败（错误 {ctypes.get_last_error()}）"}
     finally:
         close(handle)
+
+
+def eject(root: str) -> tuple[bool, str]:
+    """不强制的弹出，(成功没有, 给用户看的话)。"""
+    result = eject_volume(root)
+    return result["ok"], "有程序正在使用这张卡，关掉后再试" if result["busy"] else result["message"]

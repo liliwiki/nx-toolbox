@@ -124,5 +124,5 @@ def detect() -> list[dict]:
     return [info(p) for p in paths]
 
 
-def eject(path: str) -> tuple[bool, str]:
-    return cards.eject(path)
+def eject(path: str, force: bool = False) -> dict:
+    return cards.eject_volume(path, force)

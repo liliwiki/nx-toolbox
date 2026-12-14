@@ -153,9 +153,10 @@ function paintDone() {
   if (!RM) h.animate([{ opacity: 0, transform: 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 480, easing: EASE });
   $('#ej').onclick = async e => {
     const b = e.currentTarget; b.disabled = true; b.textContent = '正在弹出…';
-    const r = await api.eject(c.path);
-    if (r.ok) { S.notice = '已安全弹出，可以拔出存储卡了。'; reset(); }
-    else { b.disabled = false; b.innerHTML = ic('eject', 16) + '安全弹出'; tell('没有弹出', esc(r.message)); }
+    const r = await ejectFlow(force => api.eject(c.path, force));
+    if (r.ok) { S.notice = `${r.message}，可以拔出存储卡了。`; reset(); return; }
+    b.disabled = false; b.innerHTML = ic('eject', 16) + '安全弹出';
+    if (!r.cancelled) tell('没有弹出', esc(r.message));
   };
   $('#tofw').onclick = () => nav('fw'); $('#tosn') && ($('#tosn').onclick = () => nav('snaps')); $('#back').onclick = () => { S.phase = 'ready'; S.done = null; draw(true); };
 }

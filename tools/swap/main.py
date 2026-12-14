@@ -102,9 +102,9 @@ class Api(BaseApi):
         except OSError as exc:
             return {"error": api.explain(exc)}
 
-    def eject(self, path: str) -> dict:
-        ok, message = card.eject(path)
-        return {"ok": ok, "message": message}
+    def eject(self, path: str, force: bool = False) -> dict:
+        """弹出存储卡。被别的程序占着时返回 {"busy": True}，页面问过用户再带 force 强制弹出。"""
+        return card.eject(path, bool(force))
 
     # ---- 整合包来源 ----
 
