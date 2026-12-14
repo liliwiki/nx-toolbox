@@ -6,47 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Added
-
-- Beautify: layout store for themes. Lists every layout from the Themezer community by screen, with each layout's preview laid over your own image (dark or light console theme), the author and the firmware it needs. Layout options (toggles, choices, numbers, text, colours) can be set before writing. The layouts are mirrored on download.liliwiki.com, downloaded once and kept on the computer, so the list works offline; it checks for a newer copy every few hours.
-- Beautify: a new theme can have a background, a layout or both. An existing theme's layout can be kept, changed or removed, with or without a new background. A `layout.json` downloaded from the Themezer website can be imported.
-- Beautify: "Restore the system default theme" deletes what NXThemes Installer put on the system (the same files its own uninstall removes). The deleted files are backed up and the change can be undone from the history; theme files in the `themes` folder are not touched.
-
-### Fixed
-
-- The toolbox no longer fails to start with "No such file or directory: 'nul'" on computers whose NUL device is disabled. Uninstalling on such a computer still waits for the program to exit before deleting its folder.
-
-## [2.0.0-preview.3] - 2026-12-03
-
-### Added
-
-- Beautify tool: shows the screens currently on the card by category — boot (Atmosphère boot splash, hekate boot logo), hekate (Nyx background, each boot entry's icon) and themes in the `themes` folder — and replaces the one you pick with an image. The image is cropped, scaled and rotated in the window and written straight to the right file on the card; nothing to copy by hand.
-  - Atmosphère boot splash is written into `atmosphere/package3` after checking its layout; nothing outside the splash area changes. After a package swap restores the stock splash, the tool offers to write yours again.
-  - hekate icons follow hekate's own lookup order. When an icon file is shared with other entries or would be tinted, the entry gets its own file and only its `icon=` line changes.
-  - Themes: replace the background of an existing `.nxtheme` (zip or SZS), or make a new theme from an image. Themes are only written to the card; install them on the console with NXThemes Installer.
-  - Every write keeps the original first and can be undone from the change history. Undo warns when a file was changed again afterwards.
-  - The Nintendo boot logo (IPS patch) is listed as coming later.
-- The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
-
-### Changed
-
-- Card migration: an emuMMC partition that keeps its size copies only the parts with content instead of the whole image (it still copies everything when prod.keys is missing). Saving the old card to the computer does the same and stores partitions as sparse files, so a mostly empty emuMMC takes little disk space.
-- Card migration: checks after writing read what is really on the card — the card is flushed and remounted first and files are read past the Windows cache. Checks of the copy saved on the computer bypass the cache too.
-- Card migration: when writing finishes, the new card is flushed and ejected, and the done page says it can be pulled out.
-- Card migration: a FAT32 drive is refused as the place to save the old card before starting, since partition files are larger than 4 GB.
-
-### Fixed
-
-- Card migration: the done page no longer says every file was checked when "check files after writing" was turned off.
-
 ## [2.0.0-preview.2] - 2026-12-02
 
 ### Added
 
-- Card migration tool: moves an old card to a new one on the computer. The new card only needs room for what the old card uses. Supports Android and Linux partitions and dual emuMMC, can grow or shrink emuMMC, and can go through the computer when there is only one card reader.
-- Repartition a single card: resize emuMMC and remove emuMMC, Android or Linux partitions. The whole card is first saved to the computer and verified, then written back with the new layout.
+- Card migration tool: moves an old card to a new one on the computer. Every partition is moved as it is (emuMMC, Android and Linux partitions keep their size) and the FAT32 partition takes the rest of the new card, so the new card only needs room for what the old card uses. Supports dual emuMMC, and can go through the computer when there is only one card reader.
 - Swap: the page recalculates on its own after installing firmware, restoring a snapshot, or changing files on the card from the computer.
 - On PCs without WebView2, such as Windows 10 LTSC, the toolbox explains what is missing and opens Microsoft's download page instead of showing a blank window.
+- The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
+- Downloads pick the download site's line automatically, the same way the site does: mainland China uses the direct line, everywhere else uses the Cloudflare line (`global-download.liliwiki.com`). Users in China behind a proxy who are close to the direct server stay on the direct line.
+- Download progress shows the speed and the time left.
+- Swap: when the card cannot be ejected because another program is using it, the tool says what usually holds a card (an Explorer window, an open file, antivirus or search indexing) and offers to force eject it, like Explorer's "eject anyway". Ejecting flushes the card first and retries a few times before calling it busy.
 
 ### Changed
 
@@ -61,6 +31,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The update window lists the new version's highlights, each with a title and one line, plus a button that opens the full release notes in the browser, instead of one block of text. Earlier versions show the plain notes, which are shorter now.
 - Windows fit the screen: a window that would not fit the work area (low resolution or high display scaling) opens smaller, centered on the screen under the mouse. In a narrow window the sidebar shrinks to icons and content wraps to the window's width.
 - Swap: the backend is reorganized by job — card, package source (listing, download cache, extraction), plan, and execution — and the page is split into a few files. A page can reference stylesheets and scripts in its own folder; the host inlines them.
+- When a line cannot be reached, or a download breaks off, the toolbox switches to the other line and carries on from where it stopped instead of starting over. A file that changed on the server in the meantime is downloaded again from the start, so pieces of two files are never joined.
+- The toolbox no longer sends HEAD requests (the Cloudflare line refuses them); it asks for the first byte instead.
+- Card migration: an emuMMC partition copies only the parts with content instead of the whole image (it still copies everything when prod.keys is missing). Saving the old card to the computer does the same and stores partitions as sparse files, so a mostly empty emuMMC takes little disk space.
+- Card migration: checks after writing read what is really on the card — the card is flushed and remounted first and files are read past the Windows cache. Checks of the copy saved on the computer bypass the cache too.
+- Card migration: when writing finishes, the new card is flushed and ejected, and the done page says it can be pulled out.
+- Card migration: a FAT32 drive is refused as the place to save the old card before starting, since partition files are larger than 4 GB.
+- The toolbox code is split into the toolbox itself (`nxhost`) and what tools may use (`nxsdk`), and both tools have the same layout.
 
 ### Fixed
 
@@ -68,6 +45,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Swap: game mods in `exefs_patches` and `nro_patches` are told apart from the package's system patches by Build ID and kept, even when the package blacklists the whole patch folder. Single-file `romfs.bin` mods are kept, only `cheats/<Build ID>.txt` counts as cheats, and `atmosphere/saves` and `hosts` are no longer removed.
 - Swap: a truncated download is reported as an error instead of being treated as complete.
 - Swap: no empty snapshot is created when nothing on the card would be removed or overwritten.
+- Card migration: the done page no longer says every file was checked when "check files after writing" was turned off.
+- The toolbox no longer fails to start with "No such file or directory: 'nul'" on computers whose NUL device is disabled. Uninstalling on such a computer still waits for the program to exit before deleting its folder.
 
 ## [2.0.0-preview.1] - 2026-10-13
 
@@ -106,8 +85,7 @@ A rewrite. Preview release.
 - Separate English and Simplified Chinese project documentation.
 - Contribution guidelines, security policy, Issue templates, and Pull Request template.
 
-[Unreleased]: https://github.com/liliwiki/nx-toolbox/compare/v2.0.0-preview.3...v2
-[2.0.0-preview.3]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.3
+[Unreleased]: https://github.com/liliwiki/nx-toolbox/compare/v2.0.0-preview.2...v2
 [2.0.0-preview.2]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.2
 [2.0.0-preview.1]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.1
 [1.0.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v1.0.0
