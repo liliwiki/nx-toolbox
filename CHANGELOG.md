@@ -6,21 +6,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Added
-
-- The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
-- Downloads pick the download site's line automatically, the same way the site does: mainland China uses the direct line, everywhere else uses the Cloudflare line (`global-download.liliwiki.com`). Users in China behind a proxy who are close to the direct server stay on the direct line.
-- Download progress shows the speed and the time left.
-
-### Changed
-
-- When a line cannot be reached, or a download breaks off, the toolbox switches to the other line and carries on from where it stopped instead of starting over. A file that changed on the server in the meantime is downloaded again from the start, so pieces of two files are never joined.
-- The toolbox no longer sends HEAD requests (the Cloudflare line refuses them); it asks for the first byte instead.
-
-### Fixed
-
-- The toolbox no longer fails to start with "No such file or directory: 'nul'" on computers whose NUL device is disabled. Uninstalling on such a computer still waits for the program to exit before deleting its folder.
-
 ## [2.0.0-preview.2] - 2026-12-02
 
 ### Added
@@ -29,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Repartition a single card: resize emuMMC and remove emuMMC, Android or Linux partitions. The whole card is first saved to the computer and verified, then written back with the new layout.
 - Swap: the page recalculates on its own after installing firmware, restoring a snapshot, or changing files on the card from the computer.
 - On PCs without WebView2, such as Windows 10 LTSC, the toolbox explains what is missing and opens Microsoft's download page instead of showing a blank window.
+- The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
+- Downloads pick the download site's line automatically, the same way the site does: mainland China uses the direct line, everywhere else uses the Cloudflare line (`global-download.liliwiki.com`). Users in China behind a proxy who are close to the direct server stay on the direct line.
+- Download progress shows the speed and the time left.
 
 ### Changed
 
@@ -43,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The update window lists the new version's highlights, each with a title and one line, plus a button that opens the full release notes in the browser, instead of one block of text. Earlier versions show the plain notes, which are shorter now.
 - Windows fit the screen: a window that would not fit the work area (low resolution or high display scaling) opens smaller, centered on the screen under the mouse. In a narrow window the sidebar shrinks to icons and content wraps to the window's width.
 - Swap: the backend is reorganized by job — card, package source (listing, download cache, extraction), plan, and execution — and the page is split into a few files. A page can reference stylesheets and scripts in its own folder; the host inlines them.
+- When a line cannot be reached, or a download breaks off, the toolbox switches to the other line and carries on from where it stopped instead of starting over. A file that changed on the server in the meantime is downloaded again from the start, so pieces of two files are never joined.
+- The toolbox no longer sends HEAD requests (the Cloudflare line refuses them); it asks for the first byte instead.
 
 ### Fixed
 
@@ -50,6 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Swap: game mods in `exefs_patches` and `nro_patches` are told apart from the package's system patches by Build ID and kept, even when the package blacklists the whole patch folder. Single-file `romfs.bin` mods are kept, only `cheats/<Build ID>.txt` counts as cheats, and `atmosphere/saves` and `hosts` are no longer removed.
 - Swap: a truncated download is reported as an error instead of being treated as complete.
 - Swap: no empty snapshot is created when nothing on the card would be removed or overwritten.
+- The toolbox no longer fails to start with "No such file or directory: 'nul'" on computers whose NUL device is disabled. Uninstalling on such a computer still waits for the program to exit before deleting its folder.
 
 ## [2.0.0-preview.1] - 2026-10-13
 
