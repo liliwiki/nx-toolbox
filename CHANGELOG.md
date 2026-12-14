@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0-preview.3] - 2026-12-15
+
 ### Added
 
 - The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
@@ -16,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - When a line cannot be reached, or a download breaks off, the toolbox switches to the other line and carries on from where it stopped instead of starting over. A file that changed on the server in the meantime is downloaded again from the start, so pieces of two files are never joined.
 - The toolbox no longer sends HEAD requests (the Cloudflare line refuses them); it asks for the first byte instead.
+- The default Atmosphère package now comes from `download.liliwiki.com/toolbox/atmosphere.zip`. Saved settings that still hold the old nswiki address switch to the new one.
 
 ### Fixed
 
@@ -88,7 +91,8 @@ A rewrite. Preview release.
 - Separate English and Simplified Chinese project documentation.
 - Contribution guidelines, security policy, Issue templates, and Pull Request template.
 
-[Unreleased]: https://github.com/liliwiki/nx-toolbox/compare/v2.0.0-preview.2...v2
+[Unreleased]: https://github.com/liliwiki/nx-toolbox/compare/v2.0.0-preview.3...v2
+[2.0.0-preview.3]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.3
 [2.0.0-preview.2]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.2
 [2.0.0-preview.1]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.1
 [1.0.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v1.0.0
