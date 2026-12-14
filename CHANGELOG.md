@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- The computer does not go to sleep while a job is running, so a long swap or card migration is not cut off when the card reader loses power. The screen can still turn off.
+
 ### Fixed
 
 - The toolbox no longer fails to start with "No such file or directory: 'nul'" on computers whose NUL device is disabled. Uninstalling on such a computer still waits for the program to exit before deleting its folder.
