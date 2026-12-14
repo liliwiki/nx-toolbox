@@ -25,13 +25,6 @@ Release builds are produced with PyInstaller and include the Python runtime and 
 
 The WebView2 runtime is not bundled; the program uses the one installed on the system (built into Windows 11). When it is missing (for example on Windows 10 LTSC), the program opens Microsoft's official download link for the Evergreen Bootstrapper in the browser, and the user installs the runtime from Microsoft.
 
-### Themezer layouts
-
-- Project: ThemezerNX/Layouts - https://github.com/ThemezerNX/Layouts
-- Use: the Beautify tool's layout store downloads a mirror of this repository (`https://download.liliwiki.com/toolbox/themezer-layouts.zip`) at run time; it is not bundled. Chosen layouts are written into `.nxtheme` files on the user's card.
-- License: Mozilla Public License 2.0. Each layout's author is named in its `layout.json` (`AuthorName`), and the tool shows the author next to every layout and keeps it in the theme it writes.
-- The merge rules in `tools/beautify/core/layouts.py` are an independent implementation written to produce the same result as Themezer's layout builder; no Themezer source code is included.
-
 ### External packages and firmware
 
 nx-toolbox can download or install packages from URLs configured in the source or by the user. Those downloaded files are not part of this repository and remain subject to their own copyright, licenses, and distribution terms. Their presence in a configured workflow does not mean this repository owns, audits, or endorses them.

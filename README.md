@@ -6,7 +6,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Maintenance tools for Nintendo Switch. A launcher plus independent tools: package swap, card migration and beautify. The interface is in Simplified Chinese.
+Maintenance tools for Nintendo Switch. A launcher plus independent tools: package swap and card migration. The interface is in Simplified Chinese.
 
 > This is the 2.0 development branch and its releases are previews. The 1.0 source is on the [main branch](https://github.com/Lili679280/nx-toolbox/tree/main).
 >
@@ -39,22 +39,9 @@ Everything else is removed, then the new package is installed.
 
 The built-in lists are in [tools/swap/data](tools/swap/data).
 
-## Beautify tool
-
-Shows the screens on the card by category and replaces the one you pick with an image, written straight to the right file:
-
-- Atmosphère boot splash (inside `atmosphere/package3`) and hekate boot logo
-- hekate Nyx background and boot entry icons
-- Themes in the `themes` folder: change the background and the layout, or make a new theme (installed on the console with NXThemes Installer). Layouts come from a layout store that mirrors the Themezer community layouts, with a preview over your own image and the layout's options; a `layout.json` file can also be imported.
-- Restore the system default theme (removes what NXThemes Installer installed)
-
-Every change keeps the original file and can be undone from the change history.
-
 ## Safety
 
 The swap tool deletes and overwrites files on the storage card. Confirm you picked the right card and review the list before updating. Snapshots reduce risk but do not replace a full backup; the Nintendo and emuMMC folders are too large to be included in snapshots.
-
-The beautify tool only writes the files of the screen you replace (restoring the default theme deletes only the files NXThemes Installer installs), and keeps the original for undo.
 
 Do not post console keys, certificates, saves, or device identifiers in public issues. Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
@@ -70,7 +57,6 @@ launcher/          Launcher page
 ui/                Shared styles and page shell
 tools/swap/        Package swap tool
 tools/partition/   Card migration tool
-tools/beautify/    Beautify tool (boot splash, hekate, themes)
 drafts/system-tool/ Future system tool: repartitioning code taken out of card migration, not bundled
 build.py           Build and self-test
 tests/             Tests: .venv\Scripts\python tests\run.py
@@ -111,7 +97,6 @@ This program does not collect or send personal data. It contacts the network onl
 
 - Update check: reads `https://download.liliwiki.com/toolbox/version.json` and, when you choose to update, downloads the installer from the same site.
 - Online packages: when you choose an online package or firmware, it reads the file list from, and downloads from, `https://download.liliwiki.com/` (packages and firmware) or a URL you enter.
-- Layout store (Beautify): when you open the layout list, it downloads `https://download.liliwiki.com/toolbox/themezer-layouts.zip` (a mirror of the Themezer community layouts) and keeps it on the computer; after that it only asks the same address every few hours whether the file changed.
 - When WebView2 is missing, it opens Microsoft's download link in your browser if you agree.
 
 ## License and third-party content
