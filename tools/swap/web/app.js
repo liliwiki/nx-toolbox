@@ -70,18 +70,34 @@ async function pickFolder() {
 }
 
 /* ---------- 整合包来源 ---------- */
-async function loadSource(kind) {
+async function loadSource(kind, path) {
   S.sourceBusy = true; paintHero();
-  const r = await api.use_source(kind);
+  const r = await api.use_source(kind, path || null);
   S.sourceBusy = false;
   if (r.firmware) {
     S.source = r; paintHero();
-    if (await ask({ title: '这是一个固件包', body: `<span class="mono">${esc(r.firmware.split(/[\\/]/).pop())}</span> 是系统固件，不是整合包。要把它加到「固件」里吗？`, ok: '加到固件' })) { await api.firmware_add(r.firmware); nav('fw'); }
+    if (await ask({ title: '这是一个固件包', body: `<span class="mono">${esc(r.firmware.split(/[\\/]/).pop())}</span> 是系统固件，不是整合包。要把它加到「固件」里吗？`, ok: '加到固件' })) {
+      const a = await addFirmware(r.firmware); if (a.path) nav('fw');
+    }
     return;
   }
   S.source = r;
   if (r.error && kind === 'local') tell('不能用这个压缩包', esc(r.error));
   if (S.card && S.phase === 'ready') await loadPlan(); else paintHero();
+  // 整合包和固件放在一起的包：整合包已经用上了，固件问一下要不要也加进「固件」
+  if (r.also_firmware && r.also_firmware.length) {
+    const names = r.also_firmware.map(n => `<b>${esc(n)}</b>`).join('、');
+    if (await ask({ title: '里面还有固件', body: `这个压缩包里除了整合包，还有系统固件 ${names}。已经用里面的整合包了，要把固件也加到「固件」里吗？之后可以在「固件」里放进存储卡。`, ok: '加到固件', cancel: '不用' })) {
+      const a = await addFirmware(r.archive); if (a.path) toast(`已加到「固件」：${a.names.join('、')}`);
+    }
+  }
+}
+/* 加到本地固件：大的包要拿出固件那部分，会花一点时间 */
+async function addFirmware(path) {
+  toast('正在加到「固件」…');
+  const r = await api.firmware_add(path);
+  if (r.error) tell('没有加进去', esc(r.error));
+  return r;
 }
 async function loadPlan() {
   if (!S.card) return;

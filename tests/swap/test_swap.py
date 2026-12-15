@@ -7,6 +7,7 @@
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -24,7 +25,7 @@ from support import write  # noqa: E402
 
 api = support.load_tool("swap")
 from core import card, firmware, rules, run, source  # noqa: E402  （要在加载工具之后，core 才是换包的）
-from core.plan import F_DOWNLOAD, S_DOWNLOAD, S_EXTRACT, S_INSTALL, S_VERIFY  # noqa: E402
+from core.plan import F_COPY, F_DOWNLOAD, S_DOWNLOAD, S_INSTALL, S_VERIFY  # noqa: E402
 
 KEEP, DEL = True, False
 
@@ -453,6 +454,144 @@ class RunOnCardTest(CardTest):
         self.assertTrue((self.root / "Nintendo/Contents/registered/a.nca").is_file())
 
 
+NCA_COUNT = source.FIRMWARE_MIN_NCA + 2
+
+
+def write_firmware(z: zipfile.ZipFile, folder: str) -> None:
+    for i in range(NCA_COUNT):
+        z.writestr(f"{folder}{i:02d}.nca", f"nca {i}")
+
+
+class MixedArchiveTest(CardTest):
+    """整合包和固件放在同一个压缩包里：整合包照常用，固件不装进卡根目录，可以单独拿出来加到「固件」。"""
+
+    def setUp(self):
+        super().setUp()
+        for item in firmware.local():
+            os.remove(item["path"])
+
+    def archive(self, package_root: str, firmware_folder: str) -> str:
+        path = support.temp_dir(self, "nxswap_mixed_") / "大气层1.9.5+固件.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr(f"{package_root}atmosphere/package3", b"PK31" + bytes(60))
+            z.writestr(f"{package_root}bootloader/hekate_ipl.ini", "[new]")
+            z.writestr(f"{package_root}switch/NewTool/NewTool.nro", "new")
+            write_firmware(z, firmware_folder)
+            z.writestr(f"{firmware_folder}readme/说明.txt", "固件文件夹里的子文件夹不算固件")
+        return str(path)
+
+    def test_firmware_beside_package(self):
+        path = self.archive("SD卡根目录/", "19.0.1/")
+        picked = api.use_source("local", path)
+        self.assertEqual(picked["kind"], "local", picked)
+        self.assertEqual(picked["also_firmware"], ["19.0.1"])
+        self.assertEqual(picked["archive"], path)
+        self.assertFalse(any(f.endswith(".nca") for f in api._listing.files))
+
+    def test_firmware_inside_package_root_is_not_installed(self):
+        path = self.archive("", "固件/19.0.1/")
+        picked = api.use_source("local", path)
+        self.assertEqual(picked["also_firmware"], ["19.0.1"])
+        self.assertFalse(any(f.startswith("固件/19.0.1/0") for f in api._listing.files), api._listing.files)
+        plan = api.plan(self.card)
+        self.assertTrue(api.start(self.card, plan["totals"]["delete"]).get("ok"))
+        state = wait()
+        self.assertIsNone(state["error"], state)
+        self.assertEqual((self.root / "bootloader/hekate_ipl.ini").read_text(encoding="utf-8"), "[new]")
+        self.assertFalse((self.root / "固件/19.0.1/00.nca").exists(), "固件走「固件」，不跟着整合包装进卡")
+
+    def test_add_firmware_part_only(self):
+        path = self.archive("SD卡根目录/", "19.0.1/")
+        added = api.firmware_add(path)
+        self.assertTrue(added["package"], added)
+        self.assertEqual(added["names"], ["19.0.1"])
+        with zipfile.ZipFile(added["path"]) as z:
+            self.assertEqual(sorted(z.namelist()), [f"{i:02d}.nca" for i in range(NCA_COUNT)])
+        items = firmware.local()
+        self.assertEqual([(i["name"], i["version"]) for i in items], [("19.0.1", "19.0.1")])
+        # 加进去的固件能照常装进卡
+        self.assertTrue(api.firmware_install(self.card, items[0]).get("ok"))
+        state = wait()
+        self.assertIsNone(state["error"], state)
+        self.assertEqual(len(list((self.root / "19.0.1").iterdir())), NCA_COUNT)
+
+    def test_firmware_without_version_in_folder_name(self):
+        path = self.archive("SD/", "firmware/")
+        self.assertEqual(api.use_source("local", path)["also_firmware"], ["大气层1.9.5+固件 固件"])
+
+    def test_firmware_only_archive(self):
+        path = support.temp_dir(self, "nxswap_fw_") / "Firmware 19.0.1.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            write_firmware(z, "")
+        self.assertEqual(api.use_source("local", str(path))["firmware"], str(path))
+        added = api.firmware_add(str(path))
+        self.assertFalse(added["package"])
+        self.assertEqual(added["names"], ["Firmware 19.0.1"])
+
+    @unittest.skipUnless(os.name == "nt", "7-Zip 只带了 Windows 版")
+    def test_7z_archive(self):
+        """7z 包的清单里没有 "Folder =" 这一行，文件夹要看 Attributes；中文名不能乱码。"""
+        folder = support.temp_dir(self, "nxswap_7z_")
+        write(folder, "src/SD/atmosphere/package3", b"PK31" + bytes(60))
+        write(folder, "src/SD/bootloader/hekate_ipl.ini", "[new]")
+        for i in range(NCA_COUNT):
+            write(folder, f"src/固件19.0.1/{i:02d}.nca", f"nca {i}")
+        path = str(folder / "包.7z")
+        subprocess.run([str(source.BIN_7Z), "a", path, str(folder / "src" / "*")], capture_output=True, check=True)
+        picked = api.use_source("local", path)
+        self.assertEqual(picked["kind"], "local", picked)
+        self.assertEqual(picked["also_firmware"], ["固件19.0.1"])
+        self.assertEqual(sorted(api._listing.files), ["atmosphere/package3", "bootloader/hekate_ipl.ini"])
+        added = api.firmware_add(path)
+        with zipfile.ZipFile(added["path"]) as z:
+            self.assertEqual(len(z.namelist()), NCA_COUNT)
+
+    def test_package_only_has_no_firmware(self):
+        path = support.temp_dir(self, "nxswap_pkg_") / "package.zip"
+        make_package(path)
+        picked = api.use_source("local", str(path))
+        self.assertNotIn("also_firmware", picked)
+        self.assertIn("没有固件", api.firmware_add(str(path))["error"])
+
+
+class FirmwareStopTest(CardTest):
+    """安装固件可以停止：新建的文件夹整个删掉；卡上本来就有的同名文件夹删不了，标记出来提醒用户。"""
+
+    def setUp(self):
+        super().setUp()
+        archive = support.temp_dir(self, "nxswap_fw_") / "19.0.1.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            write_firmware(z, "fw/")
+        self.item = {"name": "19.0.1", "path": str(archive), "version": "19.0.1"}
+
+    def install_and_stop(self) -> dict:
+        real = run._write
+        calls = []
+
+        def copy_then_stop(*args):
+            calls.append(args)
+            real(*args)
+            if len(calls) == 3:
+                api.stop()
+
+        with mock.patch.object(run, "_write", side_effect=copy_then_stop):
+            self.assertTrue(api.firmware_install(self.card, self.item).get("ok"))
+            return wait()
+
+    def test_stop_removes_new_folder(self):
+        state = self.install_and_stop()
+        self.assertTrue(state["cancelled"], state)
+        self.assertFalse(state["danger"])
+        self.assertFalse((self.root / "19.0.1").exists(), "停下来的半套固件不留在卡上")
+
+    def test_stop_with_existing_folder_is_marked(self):
+        write(self.root, "19.0.1/old.txt", "old")
+        state = self.install_and_stop()
+        self.assertTrue(state["cancelled"], state)
+        self.assertTrue(state["danger"], "卡上本来就有这个文件夹，没法还原，要告诉用户")
+        self.assertTrue((self.root / "19.0.1/old.txt").exists())
+
+
 class NotACardTest(unittest.TestCase):
     """普通文件夹（电脑硬盘、移动硬盘上的）：只在大气层自己的文件夹里清黑名单。"""
 
@@ -593,8 +732,12 @@ class DownloadCacheTest(unittest.TestCase):
         self.assertNotIn(S_DOWNLOAD, started["steps"])
         self.assertIsNone(state["error"], state)
         self.assertEqual(self.server.gets, 1, "重试不应该再下载")
-        self.assertFalse(api.source()["downloaded"], "装好了就删掉")
-        self.assertFalse(source.has(self.url))
+        self.assertTrue(api.source()["downloaded"], "装好了也留着，关窗口前再装不用重新下载")
+        self.assertTrue(source.has(self.url))
+        started, state = self.run_once()
+        self.assertNotIn(S_DOWNLOAD, started["steps"])
+        self.assertIsNone(state["error"], state)
+        self.assertEqual(self.server.gets, 1, "再装一次也不下载")
         self.assertEqual((self.root / "bootloader/hekate_ipl.ini").read_text(encoding="utf-8"), "[new]")
 
     def test_changed_on_server_downloads_again(self):
@@ -623,7 +766,7 @@ class DownloadCacheTest(unittest.TestCase):
         self.assertFalse(plan["totals"]["backup"], "空卡没有东西可备份")
         before = len(api.snapshots()["items"])
         started, state = self.run_once()
-        self.assertEqual(started["steps"], [S_DOWNLOAD, S_EXTRACT, S_INSTALL, S_VERIFY])
+        self.assertEqual(started["steps"], [S_DOWNLOAD, S_INSTALL, S_VERIFY], "zip 直接写进卡，不用解压")
         self.assertIsNone(state["error"], state)
         self.assertEqual(state["result"]["mode"], "install")
         self.assertEqual(len(api.snapshots()["items"]), before)
@@ -641,7 +784,7 @@ class DownloadCacheTest(unittest.TestCase):
             for i in range(source.FIRMWARE_MIN_NCA + 1):
                 z.writestr(f"fw/{i:02d}.nca", "nca")
         item = {"name": "19.0.0", "url": self.url.replace("package.zip", "fw.zip"), "file": "fw.zip", "version": "19.0.0"}
-        with mock.patch("shutil.copyfile", side_effect=OSError("写不进去（测试）")):
+        with mock.patch.object(run, "_write", side_effect=OSError("写不进去（测试）")):
             started = api.firmware_install(self.card, item)
             state = wait()
         self.assertIn(F_DOWNLOAD, started["steps"])
@@ -654,8 +797,33 @@ class DownloadCacheTest(unittest.TestCase):
         self.assertNotIn(F_DOWNLOAD, started["steps"])
         self.assertIsNone(state["error"], state)
         self.assertEqual(self.server.gets, 1)
-        self.assertFalse(firmware.downloaded(item))
+        self.assertTrue(firmware.downloaded(item), "装好了也留着")
         self.assertTrue((self.root / "19.0.0/00.nca").is_file())
+        self.assertEqual(api.firmware_install(self.card, item)["steps"], [F_COPY], "再装一次不下载，zip 也不用解压")
+        self.assertIsNone(wait()["error"])
+        self.assertEqual(self.server.gets, 1)
+
+    def test_server_changed_before_reusing_download(self):
+        """用这个窗口里下载好的包之前问一下服务器：换了新包就重新读清单，让用户再确认。"""
+        self.use_online()
+        self.run_once()
+        make_package(self.web / "package.zip", "，服务器上换了新包")
+        plan = api.plan(self.card)
+        result = api.start(self.card, plan["totals"]["delete"])
+        self.assertTrue(result.get("replan"), result)
+        self.assertFalse(api.source()["downloaded"])
+
+    def test_corrupt_zip_member_is_not_kept(self):
+        """zip 直接写进卡：读出来 CRC 不对说明包坏了，报错并删掉下载，重试会重新下载。"""
+        self.use_online()
+        data = bytearray((self.web / "package.zip").read_bytes())
+        at = data.index(b"[new]")
+        data[at:at + 5] = b"[bad]"
+        (self.web / "package.zip").write_bytes(bytes(data))
+        api._listing.remote = source.remote_identity(self.url)
+        _, state = self.run_once()
+        self.assertIn("坏", state["error"])
+        self.assertFalse(source.has(self.url))
 
 
 class CacheFolderTest(unittest.TestCase):

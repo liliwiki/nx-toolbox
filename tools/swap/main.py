@@ -125,8 +125,12 @@ class Api(BaseApi):
                 "downloaded": bool(plan.cached_package(listing))}
 
     def use_source(self, kind: str, path: str | None = None) -> dict:
-        """kind: online / local / none。本地压缩包如果其实是固件，返回 {"firmware": 路径}。"""
+        """kind: online / local / none。
+
+        本地压缩包里只有固件，返回 {"firmware": 路径}，页面问用户要不要加到「固件」；
+        整合包和固件放在一起的，用里面的整合包，再带上 also_firmware（里面固件的名字）和 archive，页面问要不要把固件也加进去。"""
         self._source_error = ""
+        extra = {}
         try:
             if kind == "online":
                 self._listing = None
@@ -135,18 +139,22 @@ class Api(BaseApi):
                 path = path or self._dialog("OPEN", ARCHIVE_FILTER)
                 if not path:
                     return {**self.source(), "cancelled": True}
-                what = source.classify(path)
-                if what == "firmware":
-                    return {**self.source(), "firmware": path}
-                if what != "package":
+                contents = source.inspect(path)
+                if contents is None:
+                    return {**self.source(), "error": "读不了这个压缩包，可能已经损坏，或者不是 zip、7z、rar"}
+                if not contents.package:
+                    if contents.firmware:
+                        return {**self.source(), "firmware": path}
                     return {**self.source(), "error": "这不是整合包：里面没有 atmosphere、bootloader 或 payload.bin"}
-                self._listing = source.list_local(path)
+                self._listing = source.list_local(path, contents)
+                if contents.firmware:
+                    extra = {"also_firmware": firmware.names_in(path, contents), "archive": path}
             else:
                 self._listing = None
             self._learn_patches()
         except Exception as exc:
             self._source_error = f"读不到整合包的内容。{api.report(exc, '读整合包清单')}"
-        return self.source()
+        return {**self.source(), **extra}
 
     # ---- 计划与规则 ----
 
@@ -217,12 +225,13 @@ class Api(BaseApi):
     def _busy(self) -> bool:
         return self._job is not None and self._job.snapshot()["running"]
 
-    def _run(self, title: str, steps: list[str], work, card_path: str) -> dict:
+    def _run(self, title: str, steps: list[str], work, card_path: str, hurt: str = "可从快照恢复") -> dict:
+        """hurt：停止时卡上已经改动了，日志里补一句怎么回事。"""
         def logged(job: Job):
             try:
                 result = work(job)
             except Cancelled:
-                api.oplog_add(TOOL_NAME, title, "已停止" + ("，可从快照恢复" if job.snapshot()["danger"] else ""), ok=False)
+                api.oplog_add(TOOL_NAME, title, "已停止" + (f"，{hurt}" if job.snapshot()["danger"] else ""), ok=False)
                 raise
             except Exception as exc:
                 api.oplog_add(TOOL_NAME, title, f"失败：{api.explain(exc)}", ok=False)
@@ -233,6 +242,16 @@ class Api(BaseApi):
         self._job = Job(title, steps).start(logged)
         return {"ok": True, "steps": steps}
 
+    def _stale_online(self) -> bool:
+        """要用这个窗口里下载好的在线整合包时，先问一下服务器：换了新包就重新读清单（旧的下载随之作废）。
+        问不到服务器就照常用下载好的。"""
+        listing = self._listing
+        now = source.remote_identity(listing.location)
+        if not now or source.same_file(listing.remote or {}, now):
+            return False
+        self.use_source("online")
+        return True
+
     def _check_start(self, card_path: str) -> str | None:
         return card.check_target(card_path) or ("已经有任务在进行" if self._busy() else None)
 
@@ -242,6 +261,8 @@ class Api(BaseApi):
         if reason:
             return {"error": reason}
         todo = plan.make(card_path, self._listing, self._settings())
+        if todo.cached and self._stale_online():
+            return {"error": "在线整合包刚刚更新了，已经重新读取，请再确认一次", "replan": True}
         if expect_delete is not None and todo.delete_files != expect_delete:
             return {"error": f"卡上的内容变了（现在要清掉 {todo.delete_files} 个文件，确认时是 {expect_delete} 个），请重新确认",
                     "replan": True}
@@ -297,12 +318,21 @@ class Api(BaseApi):
         return result
 
     def firmware_add(self, path: str | None = None) -> dict:
+        """加到本地固件。压缩包里还有整合包的话带上 package: True，页面问要不要用它更新。"""
         path = path or self._dialog("OPEN", ARCHIVE_FILTER)
         if not path:
             return {"cancelled": True}
-        if source.classify(path) != "firmware":
+        contents = source.inspect(path)
+        if contents is None:
+            return {"error": "读不了这个压缩包，可能已经损坏，或者不是 zip、7z、rar"}
+        if not contents.firmware:
             return {"error": "这个压缩包里没有固件文件（.nca）"}
-        return {"path": firmware.add_local(path)}
+        try:
+            added = firmware.add_local(path, contents)
+        except Exception as exc:
+            return {"error": api.report(exc, "添加本地固件")}
+        return {"path": added[0], "names": [os.path.splitext(os.path.basename(p))[0] for p in added],
+                "package": contents.package, "source": path}
 
     def firmware_delete(self, path: str) -> dict:
         try:
@@ -322,7 +352,8 @@ class Api(BaseApi):
             result["log"] = f"{item['name']} → {card_path}" + ("（用已下载的固件）" if reuse else "")
             return result
 
-        return self._run("安装固件", plan.firmware_steps(item, reuse), work, card_path)
+        return self._run("安装固件", plan.firmware_steps(item, reuse), work, card_path,
+                         f"卡上的 {item['name']} 文件夹里固件不完整")
 
     # ---- 快照 ----
 

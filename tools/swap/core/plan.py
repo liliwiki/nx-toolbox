@@ -51,7 +51,7 @@ def mode_of(card_path: str, listing: source.Listing | None) -> str:
 
 
 def cached_package(listing: source.Listing | None) -> str | None:
-    """在线整合包之前下载过（上次没装好），而且和现在读到的清单是同一个包，就直接用。"""
+    """在线整合包这个窗口里下载过，而且和现在读到的清单是同一个包，就直接用。"""
     if not listing or listing.kind != "online":
         return None
     return source.lookup(listing.location, listing.remote)
@@ -82,8 +82,8 @@ class Plan:
         listing, steps = self.listing, []
         if listing and listing.kind == "online" and not self.cached:
             steps.append(S_DOWNLOAD)
-        if listing:
-            steps.append(S_EXTRACT)
+        if listing and listing.kind == "local" and not source.is_zip(listing.location):
+            steps.append(S_EXTRACT)       # zip 直接从压缩包里读着写进卡；在线的都是 zip
         if self.snapshot:
             steps.append(S_SNAPSHOT)
         if self.deletes:
@@ -118,7 +118,8 @@ def _has_backup(card_path: str, nodes: list[rules.Node], installs: list[str]) ->
 
 
 def firmware_steps(item: dict, reuse: str | None) -> list[str]:
-    return ([F_DOWNLOAD] if item.get("url") and not reuse else []) + [F_EXTRACT, F_COPY]
+    name = item.get("file") or item.get("path") or ""
+    return ([F_DOWNLOAD] if item.get("url") and not reuse else []) + ([] if source.is_zip(name) else [F_EXTRACT]) + [F_COPY]
 
 
 # ---- 给页面看的样子 ----

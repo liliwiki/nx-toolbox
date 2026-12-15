@@ -3,8 +3,8 @@
 - 清单：在线的 zip 用 HTTP Range 只取末尾的目录区，几十 KB 就能知道包里有什么，
   这样点"更新"之前就能算出会改动哪些文件。
 - 联网都经过 nxsdk.net：下载站自动选国内或海外线路，连不上换另一条，下载断了接着下。
-- 下载缓存：下载好以后先留着，装失败了重试不用再下一遍。
-  装成功了马上删（drop）；失败、停止都留着，同一个窗口里重试直接用。
+- 下载缓存：下载好以后一直留着，关掉窗口前再装几次（装成功了想再装、失败了重试）都不用再下一遍。
+  用之前会问一下服务器，文件换了就重新下载；包是坏的就删（drop）。
   关窗口时删掉这个窗口的整个缓存文件夹（close）；程序崩溃或被强制结束没来得及删的，下次打开时清掉（sweep）。
   每个窗口一个自己的文件夹，里面放一个一直开着的占用文件。别的窗口还开着时，
   它的占用文件删不掉，sweep 就跳过它，不会把正在用的缓存删了。解压用的临时文件夹也放在这里面，一起清。
@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import http.client
 import io
+import locale
 import os
+import re
 import shutil
 import struct
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +51,7 @@ class Listing:
     ams: str | None = None
     hos: str | None = None
     lists: dict = field(default_factory=lambda: {"white": [], "black": []})
+    firmware: list[str] = field(default_factory=list)   # 同一个压缩包里顺带的固件所在的文件夹（压缩包里的路径），不算整合包的文件
 
     @property
     def name(self) -> str:
@@ -112,6 +116,46 @@ def _find_prefix(names: list[str]) -> str | None:
     return best
 
 
+def _nca_folder(name: str) -> str | None:
+    """这个文件属于哪个文件夹里的固件：xx.nca 本身，或者 xx.nca/00 这种拆开存的 NCA。不是 NCA 返回 None。"""
+    parts = name.split("/")
+    for index in (len(parts) - 1, len(parts) - 2):
+        if index >= 0 and parts[index].lower().endswith(".nca"):
+            return "/".join(parts[:index])
+    return None
+
+
+def _firmware_folders(names: list[str]) -> list[str]:
+    """直接装着一整套固件（超过 FIRMWARE_MIN_NCA 个 NCA）的文件夹。"" 表示压缩包根目录。"""
+    ncas: dict[str, set[str]] = {}
+    for name in names:
+        folder = _nca_folder(name)
+        if folder is not None:
+            nca = name[len(folder) + 1 if folder else 0:].split("/", 1)[0].lower()
+            ncas.setdefault(folder, set()).add(nca)
+    return sorted(folder for folder, items in ncas.items() if len(items) > FIRMWARE_MIN_NCA)
+
+
+def firmware_member(name: str, folder: str) -> str | None:
+    """压缩包里的这个文件是不是 folder 这套固件的一部分，是的话返回它在固件里的路径。
+    固件文件夹是平的：只算直接放在里面的文件和拆开存的 NCA，子文件夹里别的东西不算。"""
+    if folder:
+        if not name.startswith(folder + "/"):
+            return None
+        name = name[len(folder) + 1:]
+    head = name.split("/", 1)[0]
+    return name if "/" not in name or head.lower().endswith(".nca") else None
+
+
+def _is_firmware(name: str, folders: list[str]) -> bool:
+    return any(firmware_member(name, folder) is not None for folder in folders)
+
+
+def _package_files(names: list[str], prefix: str, folders: list[str]) -> list[str]:
+    """整合包的文件（相对整合包根目录）。同一个压缩包里顺带的固件不算，它走「固件」。"""
+    return [n[len(prefix):] for n in names if n.startswith(prefix) and not _is_firmware(n, folders)]
+
+
 def _version_from_package3(header: bytes) -> tuple[str | None, str | None]:
     if len(header) < 0x40 or header[:4] != b"PK31":
         return None, None
@@ -125,8 +169,8 @@ def _listing_from_zip(archive: zipfile.ZipFile, listing: Listing) -> Listing:
     prefix = _find_prefix(names)
     if prefix is None:
         raise ValueError("这不是整合包：里面没有 atmosphere、bootloader 或 payload.bin")
-    listing.prefix = prefix
-    listing.files = [n[len(prefix):] for n in names if n.startswith(prefix)]
+    listing.prefix, listing.firmware = prefix, _firmware_folders(names)
+    listing.files = _package_files(names, prefix, listing.firmware)
     by_lower = {f.lower(): f for f in listing.files}
 
     def read(rel: str, limit: int = -1) -> bytes:
@@ -152,46 +196,68 @@ def list_online(url: str) -> Listing:
 
 def _list_7z(path: str) -> list[str]:
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    result = subprocess.run([str(BIN_7Z), "l", "-slt", "-ba", path], capture_output=True, text=True,
+    result = subprocess.run([str(BIN_7Z), "l", "-slt", "-ba", "-sccUTF-8", path], capture_output=True, text=True,
                             encoding="utf-8", errors="replace", timeout=120, creationflags=flags)
     if result.returncode != 0:
         raise ValueError("读不了这个压缩包")
-    names, current = [], None
+    # 每一项是一段 "键 = 值"。文件夹的标记：zip、rar 有 "Folder = +"；7z 没有这一行，看 Attributes 里的 D
+    names, item = [], {}
+
+    def flush() -> None:
+        if "Path" in item and item.get("Folder") != "+" and "D" not in item.get("Attributes", "").split(" ", 1)[0]:
+            names.append(item["Path"].replace("\\", "/"))
+        item.clear()
+
     for line in result.stdout.splitlines():
-        if line.startswith("Path = "):
-            current = line[7:].replace("\\", "/")
-        elif line.startswith("Folder = ") and current is not None:
-            if line.endswith("-"):
-                names.append(current)
-            current = None
+        if line.startswith("Path = ") and "Path" in item:
+            flush()
+        key, sep, value = line.partition(" = ")
+        if sep:
+            item[key] = value
+    flush()
     return names
 
 
-def classify(path: str) -> str:
-    """本地压缩包是整合包还是固件。返回 package / firmware / unknown。"""
+@dataclass
+class Contents:
+    """本地压缩包里有什么。有的包把整合包和固件放在一起，两样都可能有。"""
+    names: list[str]
+    prefix: str | None             # 整合包根目录；None 表示没有整合包
+    firmware: list[str]            # 固件所在的文件夹，见 _firmware_folders
+
+    @property
+    def package(self) -> bool:
+        return self.prefix is not None
+
+
+def _archive_names(path: str) -> list[str]:
+    if path.lower().endswith(".zip"):
+        with zipfile.ZipFile(path) as archive:
+            return [i.filename for i in archive.infolist() if not i.is_dir()]
+    return _list_7z(path)
+
+
+def inspect(path: str) -> Contents | None:
+    """看看本地压缩包里有整合包、固件，还是两样都有。读不了（坏的、不是压缩包）返回 None。"""
     try:
-        if path.lower().endswith(".zip"):
-            with zipfile.ZipFile(path) as archive:
-                names = [i.filename for i in archive.infolist() if not i.is_dir()]
-        else:
-            names = _list_7z(path)
-    except (OSError, ValueError, zipfile.BadZipFile):
-        return "unknown"
-    if sum(n.lower().endswith(".nca") for n in names) > FIRMWARE_MIN_NCA:
-        return "firmware"
-    return "package" if _find_prefix(names) is not None else "unknown"
+        names = _archive_names(path)
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+        return None
+    return Contents(names, _find_prefix(names), _firmware_folders(names))
 
 
-def list_local(path: str) -> Listing:
+def list_local(path: str, contents: Contents | None = None) -> Listing:
     listing = Listing("local", path, size=os.path.getsize(path))
     if path.lower().endswith(".zip"):
         with zipfile.ZipFile(path) as archive:
             return _listing_from_zip(archive, listing)
-    names = _list_7z(path)
+    contents = contents or Contents(_list_7z(path), None, [])
+    names = contents.names
     prefix = _find_prefix(names)
     if prefix is None:
         raise ValueError("这不是整合包：里面没有 atmosphere、bootloader 或 payload.bin")
-    listing.prefix, listing.files = prefix, [n[len(prefix):] for n in names if n.startswith(prefix)]
+    listing.prefix, listing.firmware = prefix, _firmware_folders(names)
+    listing.files = _package_files(names, prefix, listing.firmware)
     return listing
 
 
@@ -201,23 +267,63 @@ def download(url: str, dest: str, progress, check) -> dict:
     return net.download_file(url, dest, progress, check)
 
 
+def is_zip(path: str) -> bool:
+    """zip 可以直接从压缩包里读着写进卡，不用先解压。"""
+    return path.lower().endswith(".zip")
+
+
 def extract(archive_path: str, dest: str, progress, check) -> None:
-    """progress(已解压个数, 总个数, 当前文件)。"""
+    """progress(这一步的进度 0~1, 数量, 当前文件)；check() 在需要停止时抛 Cancelled，7-Zip 会被马上结束。"""
     if archive_path.lower().endswith(".zip"):
         with zipfile.ZipFile(archive_path) as archive:
             members = [i for i in archive.infolist() if not i.is_dir()]
             for index, member in enumerate(members, 1):
                 check()
                 archive.extract(member, dest)
-                progress(index, len(members), member.filename)
+                progress(index / len(members), f"{index} / {len(members)}", member.filename)
         return
+    _extract_7z(archive_path, dest, progress, check)
+
+
+def _extract_7z(archive_path: str, dest: str, progress, check) -> None:
+    """7-Zip 在另一个进程里解压。-bsp1 让它把百分比写到输出里，这边读出来显示；停止时结束它。"""
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    progress(0, 1, os.path.basename(archive_path))
-    result = subprocess.run([str(BIN_7Z), "x", archive_path, f"-o{dest}", "-y"], capture_output=True, text=True,
-                            errors="replace", creationflags=flags)
-    if result.returncode != 0:
-        raise OSError(f"解压失败：{(result.stderr or result.stdout).strip()[:200]}")
-    progress(1, 1, "")
+    name = os.path.basename(archive_path)
+    progress(0.0, "", name)
+    proc = subprocess.Popen([str(BIN_7Z), "x", archive_path, f"-o{dest}", "-y", "-bso0", "-bsp1"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
+    state = {"pct": 0, "err": b""}
+
+    def read_progress() -> None:
+        while chunk := proc.stdout.read1(4096):
+            found = re.findall(rb"(\d+)%", chunk)
+            if found:
+                state["pct"] = int(found[-1])
+
+    def read_errors() -> None:
+        state["err"] = proc.stderr.read()
+
+    readers = [threading.Thread(target=read_progress, daemon=True), threading.Thread(target=read_errors, daemon=True)]
+    for reader in readers:
+        reader.start()
+    try:
+        while proc.poll() is None:
+            check()
+            progress(state["pct"] / 100, f"{state['pct']}%", name)
+            time.sleep(0.2)
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        for reader in readers:
+            reader.join(5)
+        proc.stdout.close()
+        proc.stderr.close()
+    if proc.returncode != 0:
+        message = state["err"].decode(locale.getpreferredencoding(False), "replace").strip()
+        raise OSError(f"解压失败：{message[:200] or f'7-Zip 返回 {proc.returncode}'}")
+    progress(1.0, "100%", "")
 
 
 # ---- 下载缓存 ----
@@ -295,6 +401,11 @@ def _same(saved: dict, now: dict) -> bool:
     return all(not (saved[k] and now.get(k)) or saved[k] == now[k] for k in ("etag", "modified"))
 
 
+def same_file(saved: dict, now: dict) -> bool:
+    """服务器上的文件还是不是那一个（大小、ETag、修改时间，见 _same）。"""
+    return _same({"size": saved.get("size"), "etag": saved.get("etag"), "modified": saved.get("modified")}, now)
+
+
 def lookup(url: str, now: dict | None = None) -> str | None:
     """下载好的文件还能不能直接用。now 是服务器现在的样子，给 None 表示不比（问不到服务器）。
     文件不完整或服务器上已经换了，就删掉，返回 None。"""
@@ -331,7 +442,7 @@ def fetch(url: str, name: str, progress, check) -> str:
 
 
 def drop(url: str) -> None:
-    """不要这个下载了：装成功了，或者包是坏的。"""
+    """不要这个下载了：包是坏的，或者服务器上换了。"""
     with _lock:
         entry = _entries.pop(url, None)
     if entry:

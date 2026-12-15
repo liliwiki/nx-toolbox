@@ -25,19 +25,40 @@ VIEW.fw = async pg => {
     $$('[data-ins],[data-del]', pg).forEach(x => x.disabled = true);
     li.insertAdjacentHTML('beforeend', '<div class="pbar"><b></b></div>');
     const bar = li.querySelector('.pbar b'), d = li.querySelector('.d'), btn = li.querySelector('[data-ins]');
-    const state = await follow(st => { bar.style.transform = `scaleX(${(st.step + st.frac) / st.steps.length})`; d.textContent = `${st.steps[st.step] || ''} ${st.detail}`; btn.textContent = Math.round((st.step + st.frac) / st.steps.length * 100) + '%'; });
+    // 安装按钮变成停止：没有快照可恢复，但新建的固件文件夹停下来会整个删掉，卡上不留半套固件
+    btn.textContent = '停止'; btn.disabled = false;
+    btn.onclick = async () => { btn.disabled = true; btn.textContent = '正在停止…'; await api.stop(); };
+    const state = await follow(st => { const pct = Math.round((st.step + st.frac) / st.steps.length * 100); bar.style.transform = `scaleX(${pct / 100})`; d.textContent = `${pct}% · ${st.steps[st.step] || ''} ${st.detail}`; });
     refreshCard();     // 卡上多了固件（没装好也可能已经复制了一部分），更新页马上重新计算
+    const where = `<span class="mono sel">${esc(S.card.letter)}${S.card.is_drive ? '' : '\\'}${esc(item.name)}\\</span>`;
+    const left = state.danger ? `<br><br>卡上本来就有 ${where} 这个文件夹，里面的固件现在不完整，请不要用它安装。重新安装一次就好了。` : '';
+    if (state.cancelled) {
+      await load();
+      if (state.danger) tell('已停止', `固件没有装完。${left}`); else toast('已停止，存储卡没有被改动');
+      return;
+    }
     if (state.error) {
       await load();
       const kept = item.url && data.online.some(f => f.url === item.url && f.downloaded);
-      tell('固件没有装好', `${esc(state.error)}${kept ? '<br><br>固件已经下载好了，重试不用再下载。' : ''}`); return;
+      tell('固件没有装好', `${esc(state.error)}${left || '<br><br>存储卡没有被改动。'}${kept ? '<br><br>固件已经下载好了，重试不用再下载。' : ''}`); return;
     }
     await load();
     tell('固件已放进存储卡', `<span class="mono sel">${esc(S.card.letter)}${S.card.is_drive ? '' : '\\'}${esc(state.result.folder)}\\</span><br><br>这一步只是把固件文件复制到卡上，系统还没有升级。把卡插回 Switch，打开 Daybreak，选择这个文件夹安装。`);
   };
   seg($('#fwt'), tab, v => { tab = v; if (data) paint(); });
   $('#fwr').onclick = load;
-  $('#fwa').onclick = async () => { const r = await api.firmware_add(); if (r.error) tell('不能添加', esc(r.error)); if (r.path) { tab = 'local'; seg($('#fwt'), tab, v => { tab = v; paint(); }); load(); } };
+  $('#fwa').onclick = async () => {
+    const b = $('#fwa'); b.disabled = true; b.textContent = '正在添加…';
+    const r = await api.firmware_add();
+    b.disabled = false; b.textContent = '添加本地固件…';
+    if (r.error) tell('不能添加', esc(r.error));
+    if (!r.path) return;
+    tab = 'local'; seg($('#fwt'), tab, v => { tab = v; paint(); }); load();
+    // 整合包和固件放在一起的包：固件已经加好了，问一下要不要顺便用里面的整合包
+    if (r.package && await ask({ title: '里面还有整合包', body: `已经把固件 ${r.names.map(n => `<b>${esc(n)}</b>`).join('、')} 加到「固件」了。这个压缩包里还有整合包，要用它更新存储卡上的大气层吗？`, ok: '用这个整合包', cancel: '不用' })) {
+      nav('update'); loadSource('local', r.source);
+    }
+  };
   load();
 };
 

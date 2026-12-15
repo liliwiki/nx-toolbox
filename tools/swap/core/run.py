@@ -1,7 +1,10 @@
 """照计划执行：更新整合包（下载、解压、快照、清理、安装、校验）、把固件放进卡、恢复快照。
 
-在线下载的包留在缓存里（见 core/source.py）：装成功了删；没装好留着，重试不用再下；
-包本身是坏的（解压失败）也删，重试时重新下载。
+在线下载的包留在缓存里（见 core/source.py），关掉窗口前再装几次都不用重新下；
+包本身是坏的（解压失败、读出来校验不对）就删掉，重试时重新下载。
+
+zip 包不先解压到电脑，直接从压缩包里一个个读出来写进卡（_ZipFiles），校验时拿卡上文件的 CRC 和 zip 里记的比；
+7z、rar 先解压到这个窗口的缓存文件夹，再从那里复制（_FolderFiles）。
 """
 
 from __future__ import annotations
@@ -9,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import zipfile
 import zlib
 
 from core import snapshots, source
@@ -74,8 +78,7 @@ def _get_archive(job: Job, url: str | None, local: str | None, reuse: str | None
 def _extract(job: Job, archive: str, dest: str, url: str | None, check_result) -> None:
     """解压，再用 check_result() 看内容对不对。解压失败或内容不对说明包是坏的，在线下载的就不留了。"""
     try:
-        source.extract(archive, dest, lambda done, total, name: job.progress(done / total, f"{done} / {total}", name),
-                       job.check)
+        source.extract(archive, dest, job.progress, job.check)
         check_result()
     except Cancelled:
         raise
@@ -83,6 +86,84 @@ def _extract(job: Job, archive: str, dest: str, url: str | None, check_result) -
         if url:
             source.drop(url)
         raise
+
+
+class _FolderFiles:
+    """解压到电脑上的文件。"""
+
+    def __init__(self, root: str) -> None:
+        self.root = root
+
+    def files(self) -> list[str]:
+        return _files_under(self.root) if os.path.isdir(self.root) else []
+
+    def size(self, rel: str) -> int:
+        return os.path.getsize(os.path.join(self.root, rel))
+
+    def open(self, rel: str):
+        return open(os.path.join(self.root, rel), "rb")
+
+    def same(self, rel: str, dest: str) -> bool:
+        src = os.path.join(self.root, rel)
+        return os.path.getsize(src) == os.path.getsize(dest) and _crc(src) == _crc(dest)
+
+    def close(self) -> None:
+        pass
+
+
+class _ZipFiles:
+    """直接从 zip 里读，不解压到电脑。prefix 是压缩包里多套的那层文件夹。
+    zipfile 读完一个文件会自己核对 CRC，压缩包坏了会抛 BadZipFile。"""
+
+    def __init__(self, path: str, prefix: str = "") -> None:
+        self.zip = zipfile.ZipFile(path)
+        self.prefix = prefix
+        self.infos = {i.filename: i for i in self.zip.infolist() if not i.is_dir()}
+
+    def files(self) -> list[str]:
+        return [n[len(self.prefix):] for n in self.infos if n.startswith(self.prefix)]
+
+    def size(self, rel: str) -> int:
+        return self.infos[self.prefix + rel].file_size
+
+    def open(self, rel: str):
+        return self.zip.open(self.prefix + rel)
+
+    def same(self, rel: str, dest: str) -> bool:
+        info = self.infos[self.prefix + rel]
+        return os.path.getsize(dest) == info.file_size and _crc(dest) == info.CRC
+
+    def close(self) -> None:
+        self.zip.close()
+
+
+def _write(files, rel: str, dest: str, check, done=None) -> None:
+    """一块一块地写进卡，停止时不用等一个大文件写完。done(字节数) 报进度。"""
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.exists(dest) and not os.access(dest, os.W_OK):
+        os.chmod(dest, stat.S_IWRITE)
+    with files.open(rel) as fin, open(dest, "wb") as fout:
+        while block := fin.read(CRC_BLOCK):
+            check()
+            fout.write(block)
+            if done:
+                done(len(block))
+
+
+def _open_zip(path: str, prefix: str, url: str | None) -> _ZipFiles:
+    try:
+        return _ZipFiles(path, prefix)
+    except (zipfile.BadZipFile, OSError):
+        if url:
+            source.drop(url)        # 下载下来的包是坏的，不留
+        raise
+
+
+def _broken(url: str | None, what: str):
+    """读 zip 时校验不对：包坏了。在线下载的删掉，重试时重新下载。"""
+    if url:
+        source.drop(url)
+    return OSError(f"{what}压缩包是坏的（读出来的内容校验不对）" + ("，重试会重新下载" if url else "，请换一个压缩包"))
 
 
 # ---- 更新整合包 ----
@@ -94,21 +175,32 @@ def update(job: Job, plan: Plan) -> dict:
         raise OSError(f"这里不是存储卡，不会删除 {unsafe[0]}")
     url = listing.location if listing and listing.kind == "online" else None
     work_dir = source.work_dir() if listing else None
+    files = None
     try:
         installs: list[str] = []
-        root = ""
         if listing:
             archive = _get_archive(job, url, listing.location, plan.cached, S_DOWNLOAD, "package.zip")
-            job.step(S_EXTRACT)
-            out = os.path.join(work_dir, "package")
-            root = os.path.join(out, listing.prefix.replace("/", os.sep)) if listing.prefix else out
 
-            def check() -> None:
-                installs[:] = [f for f in _files_under(root) if plan.ruleset.will_install(f)] if os.path.isdir(root) else []
+            def pick() -> None:
+                # 同一个压缩包里顺带的固件不装进卡根目录，它走「固件」
+                installs[:] = [f for f in files.files() if plan.ruleset.will_install(f)
+                               and not source._is_firmware(listing.prefix + f, listing.firmware)]
                 if not installs:
-                    raise OSError("整合包解压出来是空的")
+                    raise OSError("整合包里没有要装的文件")
 
-            _extract(job, archive, out, url, check)
+            if source.is_zip(archive):
+                files = _open_zip(archive, listing.prefix, url)
+                try:
+                    pick()
+                except OSError:
+                    if url:
+                        source.drop(url)
+                    raise
+            else:
+                job.step(S_EXTRACT)
+                out = os.path.join(work_dir, "package")
+                files = _FolderFiles(os.path.join(out, listing.prefix.replace("/", os.sep)) if listing.prefix else out)
+                _extract(job, archive, out, url, pick)
 
         snapshot_meta = None
         if plan.snapshot:
@@ -130,30 +222,29 @@ def update(job: Job, plan: Plan) -> dict:
                 job.progress(deleted / total, f"{deleted} / {total}", node.path)
 
         if listing:
-            job.step(S_INSTALL, danger=True)
-            for index, rel in enumerate(installs, 1):
-                job.check()
-                dest = _inside(sd_root, rel)
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                if os.path.exists(dest) and not os.access(dest, os.W_OK):
-                    os.chmod(dest, stat.S_IWRITE)
-                shutil.copyfile(os.path.join(root, rel), dest)
-                job.progress(index / len(installs), f"{index} / {len(installs)}", rel)
+            try:
+                job.step(S_INSTALL, danger=True)
+                for index, rel in enumerate(installs, 1):
+                    job.check()
+                    _write(files, rel, _inside(sd_root, rel), job.check)
+                    job.progress(index / len(installs), f"{index} / {len(installs)}", rel)
 
-            job.step(S_VERIFY)
-            for index, rel in enumerate(installs, 1):
-                job.check()
-                src, dest = os.path.join(root, rel), os.path.join(sd_root, rel)
-                if os.path.getsize(src) != os.path.getsize(dest) or _crc(src) != _crc(dest):
-                    raise OSError(f"校验失败：{rel} 写到存储卡上的内容和整合包不一致，请检查存储卡后重试")
-                job.progress(index / len(installs), f"{index} / {len(installs)}", rel)
+                job.step(S_VERIFY)
+                for index, rel in enumerate(installs, 1):
+                    job.check()
+                    if not files.same(rel, os.path.join(sd_root, rel)):
+                        raise OSError(f"校验失败：{rel} 写到存储卡上的内容和整合包不一致，请检查存储卡后重试")
+                    job.progress(index / len(installs), f"{index} / {len(installs)}", rel)
+            except zipfile.BadZipFile:
+                raise _broken(url, "整合包") from None
 
-        if url:
-            source.drop(url)
+        # 在线下载的包不删，关掉窗口前再装一次不用重新下载（见 core/source.py）
         return {"deleted": deleted, "installed": len(installs), "kept": sum(n.verdict.keep for n in plan.nodes),
                 "snapshot": snapshot_meta, "package": bool(listing), "mode": plan.mode,
                 "ams": listing.ams if listing else None, "hos": listing.hos if listing else None}
     finally:
+        if files:
+            files.close()
         if work_dir:
             source.remove_work_dir(work_dir)
 
@@ -177,39 +268,71 @@ def _find_nca_folder(root: str) -> str | None:
     return None
 
 
+def _nca_root(names: list[str]) -> str | None:
+    """固件就是一堆 .nca 文件：zip 里离根目录最近的那个直接装着它们的文件夹（和 _find_nca_folder 一样）。"""
+    folders = [f for f in (source._nca_folder(n) for n in names) if f is not None]
+    return min(folders, key=lambda f: (f.count("/") if f else -1, f)) if folders else None
+
+
 def firmware(job: Job, sd_root: str, item: dict, reuse: str | None = None) -> dict:
-    """把固件放进卡上以固件名命名的文件夹。reuse：已经下载好的在线固件，有就跳过下载。"""
+    """把固件放进卡上以固件名命名的文件夹。reuse：已经下载好的在线固件，有就跳过下载。
+
+    文件夹是这次新建的：停止或失败时整个删掉，卡上不留装了一半的固件。
+    卡上本来就有同名文件夹：没法还原，返回前标记 danger，页面上提醒用户别用它安装。"""
     url = item.get("url")
     archive = _get_archive(job, url, item.get("path"), reuse, F_DOWNLOAD, os.path.basename(item.get("file") or "firmware.zip"))
     work_dir = source.work_dir()
+    files = None
     try:
-        job.step(F_EXTRACT)
-        found: list[str] = []
-
-        def check() -> None:
-            folder = _find_nca_folder(work_dir)
+        if source.is_zip(archive):
+            probe = _open_zip(archive, "", url)
+            folder = _nca_root(probe.files())
+            probe.close()
             if folder is None:
+                if url:
+                    source.drop(url)
                 raise OSError("压缩包里没有找到固件文件（.nca）")
-            found.append(folder)
+            files = _open_zip(archive, folder + "/" if folder else "", url)
+        else:
+            job.step(F_EXTRACT)
+            found: list[str] = []
 
-        _extract(job, archive, work_dir, url, check)
-        job.step(F_COPY)
-        folder = item["name"]
-        target = os.path.join(sd_root, folder)
-        names = os.listdir(found[0])
-        os.makedirs(target, exist_ok=True)
-        for index, name in enumerate(names, 1):
-            job.check()
-            path = os.path.join(found[0], name)
-            if os.path.isdir(path):
-                shutil.copytree(path, os.path.join(target, name), dirs_exist_ok=True)
-            else:
-                shutil.copyfile(path, os.path.join(target, name))
-            job.progress(index / len(names), f"{index} / {len(names)}", name)
-        if url:
-            source.drop(url)
-        return {"folder": folder, "files": len(names)}
+            def check() -> None:
+                folder = _find_nca_folder(work_dir)
+                if folder is None:
+                    raise OSError("压缩包里没有找到固件文件（.nca）")
+                found.append(folder)
+
+            _extract(job, archive, work_dir, url, check)
+            files = _FolderFiles(found[0])
+
+        name = item["name"]
+        target = _inside(sd_root, name)
+        fresh = not os.path.exists(target)
+        job.step(F_COPY, danger=not fresh)
+        todo = files.files()
+        total = sum(files.size(f) for f in todo) or 1
+        meter, copied = net.Meter(), [0]
+        current = [""]
+
+        def done(size: int) -> None:
+            copied[0] += size
+            job.progress(copied[0] / total, meter.text(copied[0], total), current[0])
+
+        try:
+            for rel in todo:
+                current[0] = rel
+                _write(files, rel, os.path.join(target, rel), job.check, done)
+        except BaseException as exc:
+            if fresh:
+                shutil.rmtree(target, ignore_errors=True)
+            if isinstance(exc, zipfile.BadZipFile):
+                raise _broken(url, "固件") from None
+            raise
+        return {"folder": name, "files": len(todo)}
     finally:
+        if files:
+            files.close()
         source.remove_work_dir(work_dir)
 
 

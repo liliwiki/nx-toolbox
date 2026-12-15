@@ -1,7 +1,7 @@
 """固件列表：本地的和在线的。放进存储卡在 core/run.py。
 
 本地固件（FIRMWARE_DIR）是用户自己添加的和旧版下载的，一直留着，用户自己管理。
-在线固件下载到缓存（core/source.py）：装成功了删，没装好留着重试用，关窗口删。"""
+在线固件下载到缓存（core/source.py）：关窗口前再装都不用重新下，关窗口删。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import os
 import re
 import shutil
 import urllib.parse
+import zipfile
+from pathlib import Path
 
 from core import source
 from nxsdk import api, net
@@ -53,11 +55,64 @@ def online() -> list[dict]:
     return sorted(items, key=_sort_key, reverse=True)
 
 
-def add_local(path: str) -> str:
+def _name_for(archive: str, folder: str, count: int, index: int) -> str:
+    """从整合包里拿出来的固件叫什么：文件夹名带版本号就用它（比如 19.0.1），不然用压缩包的名字。"""
+    base = folder.rsplit("/", 1)[-1]
+    if version_of(base):
+        return base
+    name = f"{os.path.splitext(os.path.basename(archive))[0]} 固件"
+    return f"{name} {index}" if count > 1 else name
+
+
+def _pack(archive: str, contents: source.Contents, folder: str, dest: Path) -> None:
+    """把压缩包里 folder 这套固件单独存成一个 zip。NCA 本来就是加密的，压不小，直接存。"""
+    partial = dest.with_name(dest.name + ".part")
+    try:
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_STORED) as out:
+            if archive.lower().endswith(".zip"):
+                with zipfile.ZipFile(archive) as zin:
+                    for name in contents.names:
+                        rel = source.firmware_member(name, folder)
+                        if rel is not None:
+                            with zin.open(name) as src, out.open(rel, "w", force_zip64=True) as dst:
+                                shutil.copyfileobj(src, dst, 1024 * 1024)
+            else:
+                work = source.work_dir()
+                try:
+                    source.extract(archive, work, lambda *_: None, lambda: None)
+                    for name in contents.names:
+                        rel = source.firmware_member(name, folder)
+                        if rel is not None:
+                            out.write(os.path.join(work, name), rel)
+                finally:
+                    source.remove_work_dir(work)
+        os.replace(partial, dest)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def names_in(path: str, contents: source.Contents) -> list[str]:
+    """加到本地固件以后会叫什么，和 add_local 一致。"""
+    if not contents.package and len(contents.firmware) == 1:
+        return [os.path.splitext(os.path.basename(path))[0]]
+    return [_name_for(path, folder, len(contents.firmware), index) for index, folder in enumerate(contents.firmware, 1)]
+
+
+def add_local(path: str, contents: source.Contents) -> list[str]:
+    """加到本地固件，返回加进去的文件。整个压缩包就是固件的，原样复制；
+    和整合包放在一起的，把固件那部分单独拿出来存成 zip，免得每次装固件都要解压整个包。"""
     FIRMWARE_DIR.mkdir(parents=True, exist_ok=True)
-    dest = FIRMWARE_DIR / os.path.basename(path)
-    shutil.copyfile(path, dest)
-    return str(dest)
+    if not contents.package and len(contents.firmware) == 1:
+        dest = FIRMWARE_DIR / os.path.basename(path)
+        shutil.copyfile(path, dest)
+        return [str(dest)]
+    added = []
+    for folder, name in zip(contents.firmware, names_in(path, contents)):
+        dest = FIRMWARE_DIR / (name + ".zip")
+        _pack(path, contents, folder, dest)
+        added.append(str(dest))
+    return added
 
 
 def delete_local(path: str) -> None:
@@ -68,7 +123,7 @@ def delete_local(path: str) -> None:
 
 
 def cached(item: dict) -> str | None:
-    """这个在线固件之前下载过（上次没装好），服务器上也没换，就直接用。问不到服务器也直接用。"""
+    """这个在线固件这个窗口里下载过，服务器上也没换，就直接用。问不到服务器也直接用。"""
     url = item.get("url")
     if not url or not source.has(url):
         return None
