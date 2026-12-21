@@ -1,5 +1,7 @@
 atmosphere/contents
 atmosphere/automatic_backups
+atmosphere/hosts
+atmosphere/saves
 config/JKSV
 config/cloud-file
 config/cloud-quark
@@ -17,6 +19,7 @@ switch/noods.nro
 switch/FlashNX.nro
 switch/FlashNX
 switch/dusklight.nro
+switch/dusklight
 switchroot
 mods2
 JKSV
@@ -33,5 +36,6 @@ AutoBack
 flashnx
 GBAStation
 Theme
+themes
 dusk
 TwilitRealm

@@ -23,7 +23,9 @@ Release builds are produced with PyInstaller and include the Python runtime and 
 - bottle, proxy_tools (MIT)
 - Microsoft WebView2 loader, redistributed with pywebview under Microsoft's terms
 
-The WebView2 runtime itself is not bundled; the program uses the one installed on the system.
+The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) (Inno Setup License); its setup and uninstall programs are part of the installer and the installed folder.
+
+The WebView2 runtime is not bundled; the program uses the one installed on the system (built into Windows 11). When it is missing (for example on Windows 10 LTSC), the program opens Microsoft's official download link for the Evergreen Bootstrapper in the browser, and the user installs the runtime from Microsoft.
 
 ### External packages and firmware
 

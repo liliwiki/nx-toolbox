@@ -5,6 +5,9 @@
   2. 在黑名单里的，清除
   3. 在白名单里的，保留
 其余的一律清除，然后装上新的整合包。
+
+不是可移动存储卡（电脑硬盘、移动硬盘、卡里的子文件夹）时，"其余一律清除"不生效：
+只在大气层自己的文件夹里清黑名单和你手动标记的，别的一概不动，整合包里的文件照常覆盖。
 """
 
 from __future__ import annotations
@@ -13,48 +16,91 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from core import patches
+from core.needs import CONTENTS, REASONS, Needs, emummc_dirs
+
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
-SYSTEM_ROOTS = ("emummc", "nintendo")          # 整合包永远不往这里写
-SYSTEM_ROOT_NAMES = {"emummc": "emuMMC", "nintendo": "Nintendo"}
-IGNORED_ROOTS = {"system volume information", "$recycle.bin", ".trashes", ".spotlight-v100", ".fseventsd"}
+SYSTEM_ROOTS = ("emummc", "nintendo", "emusd")          # 整合包永远不往这里写
+# emuSD 是 hekate-pro 的虚拟存储卡：emusd.ini 记着用哪个 EMUSD，文件式的整张虚拟卡也在里面
+SYSTEM_ROOT_NAMES = {"emummc": "emuMMC", "nintendo": "Nintendo", "emusd": "emuSD"}
+# hekate-pro 放在 EMUSD 根目录的记号：不从这里启动。删了它，hekate-pro 可能改从 EMUSD 启动，所以不看也不动
+NO_BOOT_MARK = ".no_boot_storage"
+IGNORED_ROOTS = {"system volume information", "$recycle.bin", ".trashes", ".spotlight-v100", ".fseventsd", NO_BOOT_MARK}
 LINUX_ROOTS = ("lakka", "ubuntu", "android", "lineage")
-MOD_PATCH_DIR = "atmosphere/exefs_patches"
-MOD_PATCH_WORDS = ("fps", "graphics", "mod")
+MOD_PATCH_DIRS = patches.PATCH_DIRS   # 画质、帧率 MOD 和系统补丁混放在这里，按补丁打给谁来分，见 patches.py
+SWITCH_ROOTS = ("atmosphere", "bootloader", "switch", "config")
+PROGRAM_ROOTS = SWITCH_ROOTS      # 程序文件夹：里面的 wav、iso 是程序自带的，不当成用户的影音和 ROM   # 不是存储卡时，只有这些（和整合包的顶层文件夹）里能清理
 LIST_FILES = ("atmosphere/whitelist.txt", "atmosphere/blacklist.txt", "whitelist.txt", "blacklist.txt")
 SD_LIST_DIRS = ("atmosphere", "")
 
 # kind: guard = 白名单，取消保留前要再确认一次；keep = 白名单；clear = 默认清除
 GROUPS = [
-    {"id": "emu", "kind": "guard", "icon": "game", "name": "正版系统和虚拟系统", "desc": "Nintendo 和 emuMMC 文件夹"},
-    {"id": "keys", "kind": "guard", "icon": "key", "name": "密钥和联网证书", "desc": "给真实系统刷机用。没有它，刷机只能刷成被封禁（ban）的机器"},
-    {"id": "saves", "kind": "keep", "icon": "save", "name": "存档备份", "desc": "JKSV 等工具导出的存档"},
-    {"id": "cheats", "kind": "keep", "icon": "spark", "name": "金手指和 MOD", "desc": "各个游戏的 cheats、romfs、exefs"},
-    {"id": "emus", "kind": "keep", "icon": "pad", "name": "模拟器和 ROM", "desc": "RetroArch、PPSSPP、ONS 等和它们的游戏"},
-    {"id": "amiibo", "kind": "keep", "icon": "tag", "name": "Amiibo 数据", "desc": "emuiibo 里的虚拟 Amiibo"},
-    {"id": "linux", "kind": "keep", "icon": "layers", "name": "安卓和 Linux", "desc": "switchroot 和它的启动项"},
-    {"id": "misc", "kind": "keep", "icon": "list", "name": "白名单里的其他内容", "desc": "FTP、网盘等工具的配置，和名单文件本身"},
-    {"id": "black", "kind": "clear", "icon": "plug", "name": "黑名单", "desc": "会冲突的旧插件、系统模块和主题，不清掉可能开机报错"},
-    {"id": "rest", "kind": "clear", "icon": "folder", "name": "其他文件", "desc": "不在白名单里的都会清掉，再装上新的整合包"},
+    {"id": "emu", "kind": "guard", "icon": "game", "name": "正版系统和虚拟系统", "desc": "正版数据和虚拟系统"},
+    {"id": "keys", "kind": "guard", "icon": "key", "name": "密钥和联网证书", "desc": "刷机救砖要用"},
+    {"id": "saves", "kind": "keep", "icon": "save", "name": "存档备份", "desc": "备份下来的游戏存档"},
+    {"id": "cheats", "kind": "keep", "icon": "spark", "name": "金手指和 MOD", "desc": "各个游戏的金手指和 MOD"},
+    {"id": "games", "kind": "guard", "icon": "box", "name": "游戏安装包", "desc": "放在卡上还没安装的游戏"},
+    {"id": "emus", "kind": "keep", "icon": "pad", "name": "模拟器和 ROM", "desc": "模拟器和里面的游戏、存档"},
+    {"id": "media", "kind": "guard", "icon": "file", "name": "视频和音乐", "desc": "自己放进卡里的视频和音乐"},
+    {"id": "amiibo", "kind": "keep", "icon": "tag", "name": "Amiibo 数据", "desc": "模拟的 Amiibo"},
+    {"id": "linux", "kind": "keep", "icon": "layers", "name": "安卓和 Linux", "desc": "装在卡上的安卓、Linux 系统"},
+    {"id": "misc", "kind": "keep", "icon": "list", "name": "白名单里的其他内容", "desc": "插件设置、主题等"},
+    {"id": "black", "kind": "clear", "icon": "plug", "name": "黑名单", "desc": "旧插件和主题，留着可能开不了机"},
+    {"id": "rest", "kind": "clear", "icon": "folder", "name": "其他文件", "desc": "旧整合包的文件，会换成新的"},
 ]
+NO_SNAPSHOT = ("emu", "games", "media")     # 动辄几十 GB，不进快照
 GROUP_DEFAULTS = {g["id"]: g["kind"] != "clear" for g in GROUPS}
 
 # 内置白名单里每条路径属于哪个类别；没列出的归 misc
 _WHITE_GROUP = {
     "atmosphere/contents": "cheats", "config/nx-mod-manager": "cheats", "mods2": "cheats",
     "atmosphere/automatic_backups": "keys", "switch/prod.keys": "keys",
+    "atmosphere/saves": "saves",
     "config/jksv": "saves", "switch/jksv": "saves", "jksv": "saves", "autoback": "saves", "switch/autobackup-manager": "saves",
+    "switch/jksv.nro": "saves", "switch/.overlays/ftpautoback.ovl": "saves",
     "switchroot": "linux", "bootloader/ini": "linux", "emuiibo": "amiibo",
+    "emutendo": "emu",     # SX OS 的虚拟系统把 SD 卡上的 Nintendo 文件夹叫 Emutendo
     **{p: "emus" for p in (
         "switch/gbastation.nro", "switch/gbastation", "switch/ppsspp", "switch/noods", "switch/noods.nro",
-        "switch/flashnx.nro", "switch/flashnx", "switch/dusklight.nro", "roms", "rom", "onsemu", "sloop+", "retroarch",
+        "switch/flashnx.nro", "switch/flashnx", "switch/dusklight.nro", "switch/dusklight", "roms", "rom", "onsemu",
+        "sloop+", "retroarch",
         "switch/retroarch_switch.nro", "switch/retroarch_switch", "switch/retroarch.nro", "switch/retroarch",
-        "nds", "tico", "emutendo", "flashnx", "gbastation", "dusk", "twilitrealm")},
+        "nds", "tico", "flashnx", "gbastation", "dusk", "twilitrealm")},
 }
-_EXTRA_WHITE = ("bootloader/ini", "switch/retroarch_switch.nro", "switch/retroarch_switch", "switch/retroarch.nro",
+# 按扩展名认出来的用户文件，在卡上哪里都保留（拆分的大游戏是一个叫 xxx.nsp 的文件夹，也算）
+_EXT_GROUP = {
+    **{e: "games" for e in ("nsp", "nsz", "xci", "xcz")},
+    **{e: "emus" for e in (
+        "nes", "fds", "sfc", "smc", "gb", "gbc", "gba", "nds", "3ds", "cia", "n64", "z64", "v64", "gen", "smd",
+        "sms", "gg", "pce", "ngp", "ngc", "ws", "wsc", "a26", "lnx", "32x", "iso", "cso", "chd", "pbp", "gcm", "rvz",
+        "wbfs", "cue")},
+    **{e: "media" for e in (
+        "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "rmvb", "mp3", "flac", "wav", "aac", "m4a", "ogg",
+        "ape", "wma", "opus")},
+}
+
+_EXTRA_WHITE = ("bootloader/ini", "switch/JKSV.nro", "switch/retroarch_switch.nro", "switch/retroarch_switch", "switch/retroarch.nro",
                 "switch/retroarch")
 
-WHY = {"user": "你的设置", "black": "黑名单", "white": "白名单", "default": "不在白名单", "on": "整组保留", "off": "整组不保留"}
+WHY = {"user": "你的设置", "black": "黑名单", "white": "白名单", "default": "不在白名单", "on": "整组保留", "off": "整组不保留",
+       "pc": "不是存储卡，不清理", "patchmod": "游戏补丁", **REASONS}
+DEFAULT_WHYS = {"default", *REASONS}     # 这些都是"白名单没管到"，按其余一律清除处理
+
+
+def ext_group(path: str) -> str | None:
+    """按扩展名认出来的类别（游戏、ROM、影音），认不出来返回 None。
+
+    path 是卡上的相对路径。程序文件夹里的 ROM、影音扩展名不算（插件自带的音效、资源）；
+    nsp 在程序文件夹里也不算（大气层的 exefs.nsp 是系统模块，switch 里的多半是插件前端），xci、nsz、xcz 哪里都算。
+    """
+    path = norm(path)
+    _, dot, ext = path.rpartition("/")[2].rpartition(".")
+    group = _EXT_GROUP.get(ext) if dot else None
+    top = path.split("/", 1)[0]
+    if group and top in PROGRAM_ROOTS and (group != "games" or ext == "nsp"):
+        return None
+    return group
 
 
 def norm(path: str) -> str:
@@ -108,8 +154,14 @@ class Node:
 class RuleSet:
     def __init__(self, groups: dict[str, bool], user: dict[str, str],
                  extra_white: list[tuple[str, str]], extra_black: list[tuple[str, str]],
-                 package_files: list[str] | None) -> None:
-        """extra_white / extra_black 是 (路径, 来源)，来源是 "SD 卡" 或 "整合包"。"""
+                 package_files: list[str] | None, card: bool = True, root: str | None = None,
+                 known_patch_ids: set[str] | None = None) -> None:
+        """extra_white / extra_black 是 (路径, 来源)，来源是 "SD 卡" 或 "整合包"。
+
+        card=False 表示不是可移动存储卡，只清大气层文件夹里的黑名单和手动标记的。
+        root 是存储卡的位置；给了就会看卡上的实际情况，空的、用不上的白名单项不留（见 needs.py）。
+        """
+        self.card = card
         self.groups = {**GROUP_DEFAULTS, **{k: v for k, v in groups.items() if k in GROUP_DEFAULTS}}
         self.user = {norm(p): v for p, v in user.items() if norm(p)}
         white, black = builtin_lists()
@@ -122,32 +174,110 @@ class RuleSet:
         self.black += [(norm(p), src, p) for p, src in extra_black if norm(p)]
         package = {norm(f) for f in package_files or []}
         self._package = package | _ancestors(package)
+        self._package_tops = {f.split("/", 1)[0] for f in package if "/" in f}
+        self._package_dirs = {"/".join(f.split("/")[:2]) for f in package if f.count("/") >= 2}   # config/ultrahand 这种两层的文件夹
+        # 系统模块的 Build ID：新整合包带的，加上以前读过的整合包里见过的
+        self._system_ids = patches.package_ids(package) | set(known_patch_ids or ())
+        self._root = root
+        self._patch_folders: dict[str, tuple[patches.PatchFolder, str | None]] = {}
+        self._switch_roots = set(SWITCH_ROOTS) | self._package_tops
         self._user_inner = _ancestors(self.user)
         self._inner = (_ancestors(p for p, *_ in self.white) | _ancestors(p for p, *_ in self.black)
-                       | self._user_inner | {"atmosphere", MOD_PATCH_DIR})
+                       | self._user_inner | {"atmosphere", *MOD_PATCH_DIRS})
+        emu_exts = {e for e, g in _EXT_GROUP.items() if g == "emus"}
+        self._emummc: list[str] = []
+        self.needs = Needs(root, self._package, emu_exts, lambda p: self._evaluate(p).keep) if root else None
+        if self.needs:
+            self._inner.add("bootloader/ini")     # 启动项一个个看
+            # emummc.ini 指到的虚拟系统文件夹：比黑名单优先，在黑名单文件夹里（比如 sxos/emunand）也不能删
+            self._emummc = emummc_dirs(root)
+            for path in self._emummc:
+                self.white.insert(0, (path, "emummc.ini", "emu", path))
+                self._inner |= _ancestors([path])
+            if self.needs.jksv_dir:               # JKSV 设置里改过存档文件夹，那里也是存档
+                self.white.insert(0, (self.needs.jksv_dir, "JKSV 设置", "saves", self.needs.jksv_dir))
+                self._inner |= _ancestors([self.needs.jksv_dir])
 
     def _black(self, path: str) -> bool:
-        return any(under(path, b) for b, *_ in self.black)
+        hits = [b for b, *_ in self.black if under(path, b)]
+        if hits and all(b in MOD_PATCH_DIRS for b in hits) and self._patch_mod(path):
+            # 整合包（包括卡上旧包留下的名单）常把整个 exefs_patches 拉黑，本意是清掉旧的系统补丁；
+            # 里面用户自己装的游戏 MOD 不跟着清，系统补丁照样按黑名单清
+            return False
+        return bool(hits)
+
+    def _patch_mod(self, path: str) -> bool:
+        parts = path.split("/")
+        return (len(parts) > 2 and "/".join(parts[:2]) in MOD_PATCH_DIRS and bool(self._root)
+                and self.patch_folder("/".join(parts[:3]))[1] is None)
 
     def group_of(self, path: str) -> str:
+        return self._classify(path)[0]
+
+    def _classify(self, path: str) -> tuple[str, str | None]:
+        """返回 (类别, 用不上的原因)。白名单管到了但留着没用的，归到"其他文件"，原因见 needs.REASONS。"""
+        if any(under(path, p) for p in self._emummc):
+            return "emu", None
         if self._black(path):
-            return "black"
+            return "black", None
+        parts = path.split("/")
         hit = next((w for w in self.white if under(path, w[0])), None)
         if hit:
-            return hit[2]
-        parts = path.split("/")
+            entry = hit[0]
+            if entry in (CONTENTS, "bootloader/ini") and len(parts) > 2:
+                entry = "/".join(parts[:3])       # 金手指按每个游戏、启动项按每个文件看
+            why = self.needs.reason(entry, hit[2]) if self.needs and entry != CONTENTS else None
+            return ("rest", why) if why else (hit[2], None)
+        ext = ext_group(path)
+        if ext == "media" and parts[0] in self._package_tops:
+            return "rest", "plugmedia"      # 整合包自己的文件夹里的音乐、视频是插件带的
+        if ext in ("media", "emus") and self._nested_copy(parts):
+            return "rest", "nested"         # 比如「新建文件夹/config/ultrahand/sounds/x.wav」：拷错地方的插件文件，不是自己放的影音
+        if ext == "games" and self.needs and path.endswith(".nsp") and not self.needs.official_nsp(path):
+            return "rest", "front"
+        if ext:
+            return ext, None
         if parts[0].startswith("l4t-") or parts[0] in LINUX_ROOTS:
-            return "linux"
-        if path.startswith(MOD_PATCH_DIR + "/") and any(w in parts[2] for w in MOD_PATCH_WORDS):
-            return "cheats"
-        return "rest"
+            return self._unless_empty("linux", parts[0])
+        if "/".join(parts[:2]) in MOD_PATCH_DIRS and len(parts) > 2 and self._root:
+            why = self.patch_folder("/".join(parts[:3]))[1]
+            return ("rest", why) if why else ("cheats", None)
+        return "rest", None
+
+    def _nested_copy(self, parts: list[str]) -> bool:
+        """路径里面套着一份大气层、hekate 或者插件的文件夹（不在卡的最外层）。按里面的路径认，不因为外面多一层文件夹就当成影音、ROM 保留。"""
+        for i in range(1, len(parts) - 1):
+            if parts[i] in ("atmosphere", "bootloader") or (parts[i] == "config" and len(parts) - i >= 3):
+                return True
+            if parts[i] in PROGRAM_ROOTS and "/".join(parts[i:i + 2]) in self._package_dirs:
+                return True
+        return False
+
+    def patch_folder(self, entry: str) -> tuple[patches.PatchFolder, str | None]:
+        """exefs_patches/<名字>：里面有什么补丁，和不用留的原因（是游戏 MOD 就是 None）。"""
+        if entry not in self._patch_folders:
+            full = os.path.join(self._root, *entry.split("/"))
+            info = patches.read_folder(full) if os.path.isdir(full) else patches.PatchFolder()
+            self._patch_folders[entry] = (info, patches.judge(entry.rsplit("/", 1)[1], info, self._system_ids))
+        return self._patch_folders[entry]
+
+    def _unless_empty(self, group: str, entry: str) -> tuple[str, str | None]:
+        if self.needs and not self.needs.has_data(entry):
+            return "rest", self.needs.profile(entry).why
+        return group, None
 
     def user_rule(self, path: str) -> str | None:
         best = max((p for p in self.user if under(path, p)), key=len, default=None)
         return self.user[best] if best else None
 
     def evaluate(self, path: str) -> Verdict:
-        group = self.group_of(path)
+        verdict = self._evaluate(path)
+        if not self.card and not verdict.keep and (verdict.why in DEFAULT_WHYS or path.split("/", 1)[0] not in self._switch_roots):
+            return Verdict(True, "pc", verdict.group, path in self._package)
+        return verdict
+
+    def _evaluate(self, path: str) -> Verdict:
+        group, idle = self._classify(path)
         rule = self.user_rule(path)
         if rule:
             # 手动保留的，连整合包的同名文件也不让盖
@@ -156,20 +286,29 @@ class RuleSet:
         if group == "black":
             return Verdict(True, "on", group, path in self._package) if on else Verdict(False, "black", group)
         if group == "rest":
-            return Verdict(True, "on", group, path in self._package) if on else Verdict(False, "default", group)
-        return Verdict(True, "white", group, path in self._package) if on else Verdict(False, "off", group)
+            return Verdict(True, "on", group, path in self._package) if on else Verdict(False, idle or "default", group)
+        kept = "patchmod" if group == "cheats" and "/".join(path.split("/")[:2]) in MOD_PATCH_DIRS else "white"
+        return Verdict(True, kept, group, path in self._package) if on else Verdict(False, "off", group)
 
     def needs_descent(self, path: str) -> bool:
         """文件夹里面有没有处理方式不一样的东西；没有就整个当一项。"""
         if path in self._user_inner:
             return True
+        if any(under(p, path) and p != path for p in self._emummc):
+            return True                         # 黑名单文件夹里有虚拟系统，往里走
+        if path in MOD_PATCH_DIRS:
+            return True                         # 补丁文件夹被整个拉黑时也往里走，游戏 MOD 要单独留
         if self._black(path):
             return False
         return path in self._inner
 
+    def may_delete(self, path: str) -> bool:
+        """最后一道关：不是存储卡时，大气层文件夹以外的东西绝不删。"""
+        return self.card or norm(path).split("/", 1)[0] in self._switch_roots
+
     def will_install(self, package_path: str) -> bool:
         path = norm(package_path)
-        return path.split("/", 1)[0] not in SYSTEM_ROOTS and self.user_rule(path) != "keep"
+        return path.split("/", 1)[0] not in SYSTEM_ROOTS and path != NO_BOOT_MARK and self.user_rule(path) != "keep"
 
     def listing(self) -> list[dict]:
         """给"规则"表格用。整合包和存储卡自带的名单常和内置的重复，同一条只留最先出现的。"""
@@ -200,6 +339,19 @@ def _measure(path: str) -> tuple[int, int]:
     return files, size
 
 
+def _holds_ext(folder: str, rel: str) -> bool:
+    """文件夹里有没有按扩展名认得出的游戏、影音。
+
+    不管那一类开没开都往里走：开着就留下，关着也要单独算进那一类，免得几十 GB 的游戏被当成普通文件夹存进快照。
+    """
+    for here, dirs, names in os.walk(folder):
+        sub = os.path.relpath(here, folder).replace("\\", "/")
+        base = rel if sub == "." else f"{rel}/{sub}"
+        if any(ext_group(f"{base}/{n}") for n in dirs + names):
+            return True
+    return False
+
+
 def scan(sd_root: str, rules: RuleSet) -> list[Node]:
     """走一遍存储卡。处理方式一致的文件夹不往里走，所以大的存档、游戏目录不会被遍历。"""
     nodes: list[Node] = []
@@ -219,6 +371,10 @@ def scan(sd_root: str, rules: RuleSet) -> list[Node]:
                 walk(entry.path, path)
                 continue
             verdict = rules.evaluate(key)
+            if is_dir and not verdict.keep and verdict.why in DEFAULT_WHYS and _holds_ext(entry.path, key):
+                # 一个普通文件夹里放了游戏、视频：往里走，只清别的，游戏留下
+                walk(entry.path, path)
+                continue
             node = Node(path, is_dir, verdict)
             if is_dir and not verdict.keep:
                 node.files, node.size = _measure(entry.path)

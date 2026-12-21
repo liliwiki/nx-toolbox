@@ -15,9 +15,30 @@
 .upd:active{transform:scale(.99)}
 .upd .dot{width:8px;height:8px;border-radius:50%;background:var(--blue)}
 .upd .go{display:inline-flex;align-items:center;gap:2px;font-weight:400}
+/* 更新窗口：这一版的一句话介绍，下面一条条要点 */
+.up-meta{margin-bottom:-4px}
+.up-head{font-size:15px;font-weight:600;line-height:1.45}
+.up-list{display:flex;flex-direction:column;gap:12px;padding:2px 0}
+.up-item{display:flex;gap:10px;align-items:flex-start}
+.up-item .up-ic{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;flex:none;margin-top:1px;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--link)}
+.up-item strong{display:block;font-weight:600;font-size:14px;line-height:1.4}
+.up-item span.t{display:block;color:var(--muted);font-size:13px;line-height:1.5;margin-top:1px}
+.up-foot{padding:10px 12px;border-radius:10px;background:var(--fill);white-space:pre-wrap}
+.sheet-f .up-link{margin-right:auto}
 .picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
 .picks .pick{border-top:0;border-radius:16px;background:var(--surface);box-shadow:0 0 0 1px var(--hair);padding:16px 18px;transition:transform .35s var(--ease),box-shadow .3s}
 .picks .pick:hover{background:var(--surface);transform:translateY(-2px);box-shadow:0 0 0 1px var(--line),0 10px 24px #00000014}
+/* 激活和购买 */
+.lic{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 18px;border-radius:16px;background:var(--surface);box-shadow:0 0 0 1px var(--hair)}
+.lic>div{flex:1;min-width:200px}
+.buy{display:grid;grid-template-columns:232px 1fr;gap:20px;align-items:start}
+.buy .code{width:232px;height:232px;border-radius:14px;background:#fff;display:grid;place-items:center;overflow:hidden;box-shadow:0 0 0 1px var(--hair)}
+.buy .code img{width:100%;height:100%;object-fit:contain}.buy .code p{color:#6e6e73;font-size:13px;padding:24px;text-align:center}
+.buy .info{display:flex;flex-direction:column;gap:14px}
+.buy .cost{font-size:32px;font-weight:600;line-height:1.1}.buy .cost s{font-size:16px;font-weight:400;color:var(--faint);margin-left:8px}
+.buy .no{font:600 24px/1.2 var(--mono);letter-spacing:.06em;user-select:text}
+.wait{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--fill)}
+@media (max-width:620px){.buy{grid-template-columns:1fr;justify-items:center}.buy .info{width:100%}}
 @media (min-width:1200px){.page.home .tile{padding:28px}.page.home .ti{width:80px;height:80px}.page.home .tile strong{font-size:22px}.page.home .tile .d{font-size:15px}}
 </style>
 </head>
@@ -30,7 +51,7 @@
 <script>/*BASE_JS*/</script>
 <script>
 let api;
-const S = { page: 'home', home: null, theme: 'auto', update: null };
+const S = { page: 'home', home: null, theme: 'auto', update: null, license: null };
 const VIEW = {};
 const LAUNCH_POLL_MS = 200, LAUNCH_POLLS = 50;
 
@@ -66,7 +87,7 @@ function draw(still) {
 /* ---------- 首页 ---------- */
 VIEW.home = async pg => {
   pg.innerHTML = `${S.update && S.update.newer ? `<button class="upd" id="upd"><span class="dot"></span><span>有新版本 ${esc(S.update.latest)}</span><span class="sp"></span><span class="go">查看${ic('chev', 14)}</span></button>` : ''}
-    <div><h1>NS 工具箱</h1><p class="lead" style="margin-top:6px">Nintendo Switch 维护工具</p></div><div class="tiles" id="tiles"></div>
+    <div><h1>NS 工具箱</h1><p class="lead" style="margin-top:6px">Nintendo Switch 维护工具</p></div><div class="tiles" id="tiles"></div><div id="lic"></div>
     <div class="sec">管理</div>
     <div class="picks">
       <button class="pick" data-p="manage"><span class="gi">${ic('grid', 17)}</span><div style="flex:1"><strong style="font-weight:500">工具与组件</strong><div class="small muted">工具、第三方程序、存储空间</div></div>${ic('chev', 16)}</button>
@@ -74,15 +95,19 @@ VIEW.home = async pg => {
       <button class="pick" data-p="settings"><span class="gi">${ic('gear', 17)}</span><div style="flex:1"><strong style="font-weight:500">设置</strong><div class="small muted">外观、版本</div></div>${ic('chev', 16)}</button></div>`;
   $$('[data-p]', pg).forEach(b => b.onclick = () => nav(b.dataset.p));
   if ($('#upd')) $('#upd').onclick = () => showUpdate(S.update);
-  const home = S.home = await api.home();
+  const [home, lic] = await Promise.all([api.home(), api.license()]);
+  S.home = home; S.license = lic;
   if (!document.body.contains(pg)) return;
   $('#logn').textContent = home.logs ? `${home.logs} 条记录` : '暂无记录';
   // 还没做好的工具不透露是什么，只留一个"敬请期待"的位置
   $('#tiles').innerHTML = home.tools.filter(t => !t.hidden).map(t => t.ready
     ? `<div class="tile">${appIcon(t.icon)}<strong>${esc(t.name)}</strong><span class="d">${esc(t.desc)}</span>
-      <div class="row"><button class="get open" data-open="${t.id}">打开</button><span class="sp"></span>${t.admin ? '<span class="small faint">需管理员权限</span>' : ''}</div></div>`
-    : `<div class="tile soon">${appIcon('soon')}<strong>敬请期待</strong></div>`).join('');
+      <div class="row"><button class="get open" data-open="${t.id}">打开</button><span class="sp"></span>${paidNote(t, lic) || (t.admin ? '<span class="small faint">需管理员权限</span>' : '')}</div></div>`
+    : `<div class="tile soon">${appIcon(null)}<strong>敬请期待</strong></div>`).join('');
   $$('[data-open]', pg).forEach(b => b.onclick = () => launch(b));
+  // 买断以后首页不再提激活；要看激活码到设置里
+  $('#lic').innerHTML = lic.full || lic.error || !home.tools.some(t => t.ready && t.paid) ? '' : licenseCard(lic);
+  bindLicense($('#lic'));
 };
 
 /* 图标弹跳到工具窗口真正出现为止；没打开成功就晃一下并说明原因 */
@@ -95,6 +120,110 @@ async function launch(btn) {
   tile.classList.remove('launching'); btn.textContent = '打开';
   tile.classList.add(r.ok ? 'landed' : 'shake'); setTimeout(() => tile.classList.remove('landed', 'shake'), 600);
   if (!r.ok) toast(r.error);
+}
+
+/* ---------- 激活和购买 ---------- */
+const ORDER_POLL_MS = 5000;
+/* free：每个工具还能免费用几次，记在服务器上，这里是上次问到的。换卡和线刷没有免费次数。temp：还有几个没用掉的临时码 */
+const TEMP_NAMES = { partition: '换卡', saves: '存档', flash: '线刷' };
+const TEMP_ONCE = { partition: '先存到电脑再写新卡也是一次。', saves: '一次可以提取多个游戏。', flash: '只能刷一台主机。' };
+const NEED_CODE = { partition: '写卡要激活', flash: '写入要激活' };
+function paidNote(t, lic) {
+  if (!t.paid || lic.full || lic.error) return '';
+  const n = lic.free[t.id], text = lic.temp[t.id] ? `临时码还能用 ${lic.temp[t.id]} 次` : n === undefined ? NEED_CODE[t.id] || '要激活' : n ? `免费还剩 ${n} 次` : '免费次数已用完';
+  return `<span class="small faint">${text}</span>`;
+}
+const clockText = t => { const d = new Date(t * 1000); return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function licenseText(l) {
+  if (l.error) return ['没能读出激活状态', l.error];
+  if (l.full) return ['已激活', l.code ? '全部工具永久可用，一共可以用在 2 台电脑上' : '全部工具永久可用'];
+  const codes = Object.keys(TEMP_NAMES).filter(id => l.temp[id]).map(id => `${TEMP_NAMES[id]} ${l.temp[id]} 次`), temp = codes.length ? `临时码还能用：${codes.join('、')}。` : '';
+  if (l.order) return ['等待确认付款', `订单 ${l.order}。${temp}`];
+  const paid = S.home.tools.filter(t => t.ready && t.paid), tools = paid.filter(t => t.id in l.free), never = paid.filter(t => !(t.id in l.free) && !l.temp[t.id]).map(t => t.name).join('、');
+  const need = never ? `${never}可以先检查，开始写入要激活。` : '';
+  if (!tools.length) return ['还没有激活', `${temp}${need}换包一直免费`];
+  if (!tools.some(t => l.free[t.id])) return ['免费次数已用完', `${temp}${need}换包一直免费，其他工具激活后继续用`];
+  return ['可以先免费试', `${temp}免费还剩：${tools.map(t => `${t.name} ${l.free[t.id]} 次`).join('、')}。做成了才算，失败、取消、还原都不算。${need}换包一直免费`];
+}
+function licenseCard(l) {
+  const [title, text] = licenseText(l);
+  return `<div class="lic"><div><strong style="font-weight:600">${esc(title)}</strong><div class="small muted">${esc(text)}</div></div>${licenseButtons(l)}</div>`;
+}
+const licenseButtons = l => l.full || l.error ? '' : `<button class="btn" data-lic="code">输入激活码</button><button class="btn pri" data-lic="buy">${l.order ? '查看订单' : '购买'}</button>`;
+function bindLicense(root) { $$('[data-lic]', root).forEach(b => b.onclick = () => ({ code: enterCode, buy, copy: () => copyText(S.license.code) }[b.dataset.lic])()); }
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+  toast('已复制');
+}
+const redraw = () => { if (S.page === 'home' || S.page === 'settings') draw(true); };
+
+function enterCode() {
+  sheet({
+    title: '输入激活码', sm: true,
+    body: `<input class="inp mono" id="lc" style="width:100%;flex:none" placeholder="NX- 或 XS- 开头" aria-label="激活码" spellcheck="false" autocomplete="off"><p class="small" id="lc-err" style="color:var(--red)" hidden></p><div id="lc-pcs"></div>
+      <p class="small muted">买断码激活全部工具。临时码只给一个工具用，能用一次。</p><p class="small muted">这台电脑的机器码<br><span class="mono sel" style="word-break:break-all">${esc(S.license.machine)}</span></p>`,
+    foot: '<button class="btn" data-x>取消</button><button class="btn pri" id="lc-go">激活</button>',
+    onOpen(el, close) {
+      const input = el.querySelector('#lc'), go = el.querySelector('#lc-go'), err = el.querySelector('#lc-err'), pcs = el.querySelector('#lc-pcs');
+      const send = async replace => {
+        if (go.disabled) return;
+        go.disabled = true; go.textContent = '正在激活…'; err.hidden = true; pcs.innerHTML = '';
+        const r = await api.activate(input.value, replace || null);
+        if (!document.body.contains(el)) return;
+        go.disabled = false; go.textContent = '激活';
+        if (!r.error) { S.license = r; close(); redraw(); tell('激活成功', r.kind === 'temp' ? `${TEMP_NAMES[r.tool]}可以用一次，做成了才算，失败、取消都不算。${TEMP_ONCE[r.tool]}` : '全部工具都可以用了。'); return; }
+        err.textContent = r.error; err.hidden = false;
+        if (r.reason === 'full') {
+          pcs.innerHTML = `<div class="card">${r.devices.map((d, i) => `<div class="li"><div><strong>电脑 ${i + 1}</strong><span class="d">${clockText(d.since)} 绑定</span></div><button class="btn" data-pc="${esc(d.id)}">换掉这台</button></div>`).join('')}</div>`;
+          $$('[data-pc]', pcs).forEach(b => b.onclick = () => { if (b.dataset.sure) { send(b.dataset.pc); return; } b.dataset.sure = 1; b.textContent = '再点一次确认'; });
+        }
+      };
+      go.onclick = () => send(); input.onkeydown = e => { if (e.key === 'Enter') send(); }; input.focus();
+    },
+  });
+}
+
+/* 购买窗口：扫码付款、备注订单号、点「我已付款」。作者确认到账后这里自己就激活了，不用输激活码。 */
+function buy() {
+  sheet({
+    title: '购买全部工具', body: '<div class="row" id="buy"><i class="spin"></i><span class="muted">正在获取价格…</span></div>',
+    foot: '<button class="btn" data-x>关闭</button><button class="btn pri" id="paid" hidden>我已付款</button>',
+    async onOpen(el, close) {
+      const paid = el.querySelector('#paid'), alive = () => document.body.contains(el) && sheetClose === close;
+      const [shop, first] = await Promise.all([api.shop(), api.order()]);
+      if (!alive()) return;
+      const box = el.querySelector('.sheet-b');
+      if (first.error) { box.innerHTML = `<p>${esc(first.error)}</p>`; return; }
+      const known = [['wechat', '微信'], ['alipay', '支付宝']], open = known.filter(([id]) => (first.qr || {})[id]), ways = open.length ? open : known, price = n => '¥' + n;
+      let order = first, way = ways[0][0];
+      const paint = () => {
+        const old = !shop.error && shop.sale != null && order.amount === shop.sale ? shop.price : null, claimed = order.state === 'claimed', qr = (order.qr || {})[way];
+        box.innerHTML = `<div class="buy"><div class="code">${qr ? `<img src="${esc(qr)}" alt="收款码">` : '<p>这个收款码暂时不能用，请换一种付款方式</p>'}</div><div class="info">
+          <div><div class="cost">${price(order.amount)}${old ? `<s>${price(old)}</s>` : ''}</div><div class="small muted" style="margin-top:4px">一次买断，可以用在 2 台电脑上${old && shop.sale_until ? `。优惠到 ${esc(shop.sale_until)}` : ''}</div></div>
+          ${ways.length > 1 ? `<div class="seg" id="way"><span class="th"></span>${ways.map(([id, name]) => `<button data-v="${id}">${name}</button>`).join('')}</div>` : `<div>请用${ways[0][1]}扫码付款</div>`}
+          <div><div class="small muted">付款时请在备注里写</div><div class="row"><span class="no">${esc(order.no)}</span><button class="btn txt" id="cp">复制</button></div></div>
+          ${claimed ? '<div class="wait" role="status"><i class="spin"></i><span>正在等作者核对付款。确认后会自动激活，可以先关掉这个窗口。</span></div>' : ''}
+          ${order.state === 'missing' ? `<div class="wait" role="status"><span>作者没查到这笔付款。请看看有没有付成功、备注写没写，再点一次「我已付款」${order.contact ? `，或者联系 ${esc(order.contact)}` : ''}。</span></div>` : ''}
+          ${order.pay_text ? `<p class="small muted" style="white-space:pre-wrap">${esc(order.pay_text)}</p>` : ''}${order.contact ? `<p class="small muted">遇到问题请联系 <span class="sel">${esc(order.contact)}</span></p>` : ''}</div></div>`;
+        if (ways.length > 1) seg(box.querySelector('#way'), way, v => { way = v; paint(); });
+        box.querySelector('#cp').onclick = () => copyText(order.no);
+        paid.hidden = claimed;
+      };
+      const take = async next => {
+        if (next.error || !alive()) return;
+        const changed = next.state !== order.state; order = next;
+        if (next.state === 'done') {
+          S.license = await api.license(); redraw(); paid.hidden = true;
+          box.innerHTML = `<div class="row">${OK_MARK}<div><strong style="font-weight:600">激活成功</strong><div class="muted">全部工具都可以用了。</div></div></div><div><div class="small muted">在另一台电脑上用这个激活码，设置里也能看到</div><div class="row"><span class="mono sel" style="font-size:16px;font-weight:600">${esc(next.code)}</span><button class="btn txt" id="cp">复制</button></div></div>`;
+          box.querySelector('#cp').onclick = () => copyText(next.code);
+        } else if (next.state === 'closed') { box.innerHTML = '<p>这笔订单已经关闭，请重新打开购买窗口。</p>'; paid.hidden = true; } else if (changed) paint();
+      };
+      paint();
+      paid.onclick = async () => { paid.disabled = true; const r = await api.claim(order.no); paid.disabled = false; if (r.error) toast(r.error); else { await take(r); S.license = await api.license(); redraw(); } };
+      while (alive() && !['done', 'closed'].includes(order.state)) { await sleep(ORDER_POLL_MS); if (alive()) await take(await api.order_state(order.no)); }
+    },
+  });
 }
 
 /* ---------- 工具与组件 ---------- */
@@ -135,9 +264,8 @@ VIEW.manage = async pg => {
 
   const space = await api.storage();
   if (!document.body.contains(pg)) return;
-  $('#space').innerHTML = `<div class="li"><div><strong>本地固件</strong><span class="d">在换包的「固件」里管理</span></div><span class="muted">${space.firmware_mb} MB</span></div>
-    <div class="li"><div><strong>快照</strong><span class="d">在换包的「快照」里管理</span></div><span class="muted">${space.snapshots_mb} MB</span></div>
-    <div class="li"><div><strong>数据位置</strong><span class="d mono sel">${esc(space.data_dir)}</span></div></div>`;
+  $('#space').innerHTML = space.items.map(i => `<div class="li"><div><strong>${esc(i.name)}</strong><span class="d">${esc(i.tool)}${i.where ? ' · ' + esc(i.where) : ''}</span></div><span class="muted">${i.mb} MB</span></div>`).join('')
+    + `<div class="li"><div><strong>数据位置</strong><span class="d mono sel">${esc(space.data_dir)}</span></div></div>`;
 };
 
 /* ---------- 日志 ---------- */
@@ -156,7 +284,15 @@ VIEW.logs = async pg => {
 VIEW.settings = pg => {
   pg.innerHTML = `<div><h2>设置</h2><p class="lead">工具箱的设置。各工具的设置在各自的窗口里。</p></div>
     <div class="sec">外观</div><div class="card"><div class="li"><div><strong>主题</strong><span class="d">工具窗口下次打开时生效</span></div><div class="seg" id="theme"><span class="th"></span><button data-v="auto">自动</button><button data-v="light">浅色</button><button data-v="dark">深色</button></div></div></div>
+    <div class="sec">激活</div><div class="card" id="setlic"></div>
     <div class="sec">关于</div><div class="card"><div class="li"><div><strong>NS 工具箱 ${esc(S.home ? S.home.version : '')}</strong><span class="d" id="vnote">${S.update && S.update.newer ? `有新版本 ${esc(S.update.latest)}` : S.update ? '已经是最新版本' : ''}</span></div><button class="btn" id="vcheck">${S.update && S.update.newer ? '查看更新' : '检查更新'}</button></div></div>`;
+  api.license().then(l => {
+    S.license = l;
+    if (!document.body.contains(pg)) return;
+    const [title, text] = licenseText(l);
+    $('#setlic').innerHTML = `<div class="li"><div><strong>${esc(title)}</strong><span class="d">${esc(text)}</span></div>${licenseButtons(l)}</div>${l.code ? `<div class="li"><div><strong>激活码</strong><span class="d mono sel">${esc(l.code)}</span></div><button class="btn" data-lic="copy">复制</button></div>` : ''}`;
+    bindLicense($('#setlic'));
+  });
   seg($('#theme'), S.theme, async v => { S.theme = v; applyTheme(v); await api.set_setting('theme', v); });
   $('#vcheck').onclick = async e => {
     const b = e.currentTarget;
@@ -174,15 +310,24 @@ VIEW.settings = pg => {
 
 /* ---------- 在线更新 ---------- */
 const UPDATE_POLL_MS = 200;
+// 清单里有拆好的要点就一条条显示；旧清单只有整段文字，原样显示
+function updateNotes(info) {
+  const items = info.highlights || [];
+  if (!items.length) return info.notes ? `<div class="sel" style="white-space:pre-wrap">${esc(info.notes)}</div>` : '';
+  return `${info.headline ? `<p class="up-head">${esc(info.headline)}</p>` : ''}
+    <div class="up-list">${items.map(h => `<div class="up-item"><span class="up-ic">${ic('check', 13)}</span><div>${h.title ? `<strong>${esc(h.title)}</strong>` : ''}<span class="t">${esc(h.text)}</span></div></div>`).join('')}</div>
+    ${info.footer ? `<p class="small muted up-foot">${esc(info.footer)}</p>` : ''}`;
+}
 function showUpdate(info) {
   sheet({
     title: `新版本 ${info.latest}`, sm: true,
-    body: `<p class="small muted">当前是 ${esc(info.current)}${info.date ? ` · ${esc(info.date)} 发布` : ''}${info.size ? ` · ${(info.size / 1048576).toFixed(1)} MB` : ''}</p>
-      ${info.notes ? `<div class="sel" style="white-space:pre-wrap">${esc(info.notes)}</div>` : ''}
+    body: `<p class="small muted up-meta">当前是 ${esc(info.current)}${info.date ? ` · ${esc(info.date)} 发布` : ''}${info.size ? ` · ${(info.size / 1048576).toFixed(1)} MB` : ''}</p>
+      ${updateNotes(info)}
       <div id="up-prog" hidden><div class="pbar"><b id="up-bar"></b></div><p class="small muted" id="up-text" style="margin-top:6px"></p></div>`,
-    foot: `<button class="btn" data-x>以后再说</button><button class="btn pri" id="up-go">下载并安装</button>`,
+    foot: `${info.link ? '<button class="btn txt up-link" id="up-notes">完整说明</button>' : ''}<button class="btn" data-x>以后再说</button><button class="btn pri" id="up-go">下载并安装</button>`,
     async onOpen(el) {
       const go = el.querySelector('#up-go'), text = () => el.querySelector('#up-text');
+      const notes = el.querySelector('#up-notes'); if (notes) notes.onclick = () => api.open_update_notes();
       const fail = message => { text().textContent = message; go.disabled = false; go.textContent = '重试'; go.dataset.s = ''; };
       go.onclick = async () => {
         if (go.dataset.s === 'ready') {
@@ -202,7 +347,7 @@ function showUpdate(info) {
           text().textContent = `正在下载 ${st.detail}`;
           await sleep(UPDATE_POLL_MS);
         }
-        text().textContent = '已经准备好。重启后生效，换包等工具窗口需要先关掉。';
+        text().textContent = '已经准备好。重启后生效，打开着的工具窗口需要先关掉。';
         go.disabled = false; go.textContent = '重启并更新'; go.dataset.s = 'ready';
       };
     },
@@ -215,6 +360,10 @@ window.addEventListener('pywebviewready', async () => {
   S.theme = info.settings.theme || 'auto';
   applyTheme(S.theme);
   draw();
+  // 关着的时候订单可能已经确认了，悄悄问一次
+  // 从工具窗口回来，免费次数可能变了
+  window.addEventListener('focus', async () => { const l = await api.license(); if (!l.error && !sheetClose && JSON.stringify(l) !== JSON.stringify(S.license)) { S.license = l; redraw(); } });
+  api.license_refresh().then(l => { if (!l.error && JSON.stringify(l) !== JSON.stringify(S.license)) { S.license = l; if (!sheetClose) redraw(); } });
   // 启动时悄悄查一次更新，有新版就在首页顶上提示
   const found = await api.check_update();
   if (!found.error) { S.update = found; if (found.newer && S.page === 'home') draw(true); }

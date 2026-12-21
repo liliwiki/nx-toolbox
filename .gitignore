@@ -33,3 +33,8 @@ Desktop.ini
 
 # Internal planning documents
 /docs/superpowers/
+
+# 商店解密原生模块：含商店密钥、算法与格式常量，绝不提交 git、不推送、不发布。
+# 构建产物 _sphdec.dll 由本地 native/sphdec/build.sh 生成，随安装包打包（不进仓库）。
+/native/sphdec/
+/nxsdk/_sphdec.dll

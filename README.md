@@ -6,13 +6,15 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Maintenance tools for Nintendo Switch. A launcher plus independent tools; the package swap tool is the one available today. The interface is in Simplified Chinese.
+Maintenance tools for Nintendo Switch. A launcher plus independent tools: package swap and card migration. The interface is in Simplified Chinese.
 
 > This repository is an unofficial community project. It is not affiliated with, sponsored by, or endorsed by Nintendo.
 
 ## Download
 
-Get `NXToolbox-<version>.exe` from the [Releases](https://github.com/liliwiki/nx-toolbox/releases) page and run it. On first run it unpacks the program into `%LOCALAPPDATA%\Programs\NXToolbox`; after that it only starts it.
+Get `NXToolbox-<version>.exe` from the [Releases](https://github.com/liliwiki/nx-toolbox/releases) page and run it to install. You can choose the install location and shortcuts; it installs for the current user only and does not need administrator rights. To uninstall, use "Installed apps" in Windows Settings.
+
+If installing fails (for example a file cannot be found or was deleted), antivirus software has most likely flagged a file by mistake. Add the install location to its trusted list and install again, or use the portable `NXToolbox-<version>-portable.zip` instead: extract it and run `NXToolbox.exe` inside.
 
 Requires Windows 10 or 11 with the WebView2 runtime (built into Windows 11). The executable is unsigned. Verify the SHA-256 published on the Release page before running it.
 
@@ -37,6 +39,10 @@ Everything else is removed, then the new package is installed.
 
 The built-in lists are in [tools/swap/data](tools/swap/data).
 
+## Other tools
+
+The installer also contains card migration (since 0.3.0) and beautify (since 0.4.0). They are closed source and not part of this repository. Checking cards for a migration is free, writing the new card needs activation. Beautify gives you three free writes without activation; only successful ones count. Package swap stays free.
+
 ## Safety
 
 The swap tool deletes and overwrites files on the storage card. Confirm you picked the right card and review the list before updating. Snapshots reduce risk but do not replace a full backup; the Nintendo and emuMMC folders are too large to be included in snapshots.
@@ -47,13 +53,19 @@ Do not post console keys, certificates, saves, or device identifiers in public i
 
 ```text
 host.py            Host: one program that starts as the launcher or as a tool
-bootstrap.py       Single-file installer
-nxhost/            Shared by the launcher and tools (settings, log, update, program detection)
+installer/         Inno Setup script for the installer
+nxhost/            The toolbox's own parts: install, update, window, program detection
+nxsdk/             What tools may use: page API base, background jobs, errors and log, settings, card detection
 launcher/          Launcher page
-ui/                Shared styles and scripts
-tools/swap/        Package swap tool (core/ is the backend, index.html is the page)
+ui/                Shared styles and page shell
+tools/swap/        Package swap tool
 build.py           Build and self-test
+tests/             Tests: .venv\Scripts\python tests\run.py
 ```
+
+Every tool has the same layout: `tool.json` (description), `main.py` (page API), `core/` (backend), `index.html` and `web/` (the page; the host inlines `web/` files when opening it).
+
+Layers: the toolbox (`host.py`, `nxhost/`) and the tools both use `nxsdk/`. Tools import only `nxsdk` and their own `core`, never `nxhost` or another tool; `nxsdk` imports neither; the toolbox never imports tool code. `tests/host/test_structure.py` enforces this.
 
 Each tool is a folder with a `tool.json`. The launcher reads only that description and starts the tool as a separate process; tools that need administrator rights are elevated on their own at launch.
 
@@ -63,18 +75,34 @@ The interface is web content running in [pywebview](https://pywebview.flowrl.com
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python -m pip install pywebview pyinstaller
+.venv\Scripts\python -m pip install -r requirements-build.txt
 .venv\Scripts\python host.py                 # launcher
 .venv\Scripts\python host.py run swap        # swap tool
 .venv\Scripts\python host.py dev swap        # debug the page in a browser
 .venv\Scripts\python build.py                # build into dist/ and release/
 ```
 
+Building the installer needs Inno Setup 7: `winget install JRSoftware.InnoSetup`.
+
 Set `NXTOOLBOX_FAKE_SD=<folder>` to treat an ordinary folder as a storage card while debugging.
 
 ## Versioning
 
 The version is in `app.json`. Releases follow [Semantic Versioning](https://semver.org/); changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+
+## Builds
+
+Release installers and portable zips are built locally by the maintainer with `build.py` (PyInstaller builds the program folder, [Inno Setup 7](https://jrsoftware.org/isinfo.php) builds the installer) and are not code-signed. Verify the SHA-256 published on the Release page.
+
+## Privacy
+
+This program does not collect or send personal data. It contacts the network only for these features:
+
+- Update check: reads `https://download.liliwiki.com/toolbox/version.json` and, when you choose to update, downloads the installer from the same site.
+- Online packages: when you choose an online package or firmware, it reads the file list from, and downloads from, `https://download.liliwiki.com/` (packages and firmware) or a URL you enter.
+- Download line: anything from `download.liliwiki.com` may come from its overseas line `https://global-download.liliwiki.com/` instead. To choose, the toolbox asks `https://global-download.liliwiki.com/api/line/region` which country the connection comes from (the same check the download site's own page makes) and times one request to the direct server.
+- Activation, purchase and free uses (every tool except package swap): when you open such a tool, start a write, buy or enter a code, it sends `https://download.liliwiki.com/api/license/` two hashes made from the mainboard and Windows ids (the ids cannot be recovered from them), which tool is used, whether it succeeded, and the code or order number you entered. Nothing is sent if you only use package swap.
+- When WebView2 is missing, it opens Microsoft's download link in your browser if you agree.
 
 ## License and third-party content
 
