@@ -24,7 +24,7 @@ import support  # noqa: E402
 from support import write  # noqa: E402
 
 api = support.load_tool("swap")
-from core import card, firmware, rules, run, source  # noqa: E402  （要在加载工具之后，core 才是换包的）
+from core import card, extras, firmware, plan, rules, run, source  # noqa: E402  （要在加载工具之后，core 才是换包的）
 from core.plan import F_COPY, F_DOWNLOAD, S_DOWNLOAD, S_INSTALL, S_VERIFY  # noqa: E402
 
 KEEP, DEL = True, False
@@ -202,6 +202,96 @@ class RulesOnCardTest(CardTest):
         learned = rules.RuleSet({}, {}, [], [], None, root=self.card, known_patch_ids={PACK_ID[:16].lower()})
         self.assertFalse(learned.evaluate(folder).keep)
         self.assertTrue(learned.evaluate(rules.norm("atmosphere/exefs_patches/塞尔达传说 王国之泪 画质")).keep)
+
+    def test_store_apps_kept(self):
+        """在 Switch 软件商店里装的软件：按商店的记录留着（软件自己的文件夹整个留），可以整组关掉；黑名单照样优先；
+        新整合包里也带了的软件不算，由整合包装新的。"""
+        store = "switch/appstore/.get/packages"
+        write(self.root, f"{store}/DBI/manifest.install", "U: /switch/DBI/DBI.nro\n")
+        write(self.root, f"{store}/DBI/info.json", '{"version":"898"}')
+        write(self.root, "switch/DBI/DBI.nro", "nro")
+        write(self.root, "switch/DBI/dbi.config", "cfg")
+        write(self.root, f"{store}/QuickNTP/manifest.install", "U: /switch/.overlays/QuickNTP.ovl\nU: /atmosphere/contents/0100000000000F00/flags/boot2.flag\n")
+        write(self.root, "switch/.overlays/QuickNTP.ovl", "ovl")
+        write(self.root, "switch/.overlays/Other.ovl", "ovl")
+        write(self.root, f"{store}/OldSalty/manifest.install", "U: SaltySD/saltynx_core.elf\nU: /atmosphere/kips/old.kip\nU: /config/old-salty/a.ini\n")
+        write(self.root, "SaltySD/saltynx_core.elf", "old")
+        write(self.root, "atmosphere/kips/old.kip", "old")
+        write(self.root, "config/old-salty/a.ini", "cfg")
+        write(self.root, f"{store}/Bad/manifest.install", "U: /switch/Bad.nro\n")
+        write(self.root, "switch/Bad.nro", "nro")
+        write(self.root, "atmosphere/blacklist.txt", "switch/Bad.nro\n")
+        rs = rules.RuleSet({}, {}, [], [], None, root=self.card)
+        for path in ("switch/DBI/DBI.nro", "switch/DBI/dbi.config", f"{store}/DBI", "switch/.overlays/QuickNTP.ovl"):
+            with self.subTest(path=path):
+                self.assertEqual((rs.evaluate(rules.norm(path)).keep, rs.group_of(rules.norm(path))), (True, "apps"))
+        self.assertFalse(rs.evaluate(rules.norm("switch/.overlays/Other.ovl")).keep, "商店没记的照规则清")
+        self.assertEqual(rs.group_of(rules.norm("config/old-salty/a.ini")), "apps")
+        for path in ("SaltySD/saltynx_core.elf", "atmosphere/kips/old.kip"):
+            self.assertNotEqual(rs.group_of(rules.norm(path)), "apps", "系统模块、kip、SaltySD 不因为商店记过就留，照原来的规则")
+        self.assertFalse(self.verdict("switch/Bad.nro"), "黑名单优先")
+        off = rules.RuleSet({"apps": False}, {}, [], [], None, root=self.card)
+        self.assertFalse(off.evaluate(rules.norm("switch/DBI/DBI.nro")).keep, "整组关掉就清")
+        shipped = rules.RuleSet({}, {}, [], [], [f"{store}/DBI/manifest.install", "switch/DBI/DBI.nro"], root=self.card)
+        self.assertFalse(shipped.evaluate(rules.norm("switch/DBI/dbi.config")).keep, "整合包带了 DBI：按整合包来")
+        self.assertIn("商店装的软件", [g["name"] for g in api.plan(self.card)["groups"]])
+        # 商店里有新版本的标出来（版本从在线菜单带的 repo.json 读）
+        rs.store_latest = extras.store_versions({"switch/.packages/more/dlm/repo.json": '{"packages": [{"name": "DBI", "version": "899"}]}'})
+        self.assertEqual(plan._hint(self.card, "switch/DBI", rs), "DBI · 商店里有新版本 899（装的是 898）")
+        rs.store_latest = {"DBI": "898"}
+        self.assertEqual(plan._hint(self.card, "switch/DBI", rs), "DBI 898")
+        self.assertEqual(plan._hint(self.card, "switch/.overlays/QuickNTP.ovl", rs), "QuickNTP", "没有版本记录只写名字")
+
+    def build_copy(self) -> None:
+        """用户文件夹里既有游戏，又有一份拷进去的旧整合包。"""
+        write(self.root, "11/Stardew [0100E65002BB8800].nsp", nsp(["a.nca", "a.tik"]))
+        write(self.root, "11/Dont Starve.xci", "xci")
+        write(self.root, "11/readme.txt", "r")
+        write(self.root, "11/atmosphere/package3", "p")
+        write(self.root, "11/atmosphere/contents/420000000007E51A/exefs.nsp", nsp(["main", "main.npdm"]))
+        write(self.root, "11/atmosphere/contents/420000000007E51A/flags/boot2.flag", "")
+        write(self.root, "11/switch/DBI/DBI.nro", "nro")
+        write(self.root, "11/switch/tool/click.wav", "wav")
+        write(self.root, "11/switch/tool/x.nds", "rom")
+        write(self.root, "11/switch/fwd.nsp", nsp(["main", "main.npdm"]))
+
+    def test_copied_switch_folder_judged_like_root(self):
+        self.build_copy()
+        write(self.root, "11/switch/ppsspp/PSP/GAME/a.iso", "iso")
+        write(self.root, "只有插件/Switch/tool/tool.nro", "nro")
+        write(self.root, "只有插件/Switch/tool/click.wav", "wav")
+        write(self.root, "视频/Switch/实况/a.mp4", "mp4")
+        for path, keep in {
+            "11/switch/tool/click.wav": DEL, "11/switch/tool/x.nds": DEL,
+            "11/switch/ppsspp/PSP/GAME/a.iso": KEEP,              # 白名单里的模拟器，游戏照留
+            "只有插件/Switch/tool/click.wav": DEL,                 # 旁边没有 atmosphere，里面有 .nro 也算
+            "视频/Switch/实况/a.mp4": KEEP,                        # 自己起名叫 Switch 的文件夹
+            "11/Dont Starve.xci": KEEP, "11/Stardew [0100E65002BB8800].nsp": KEEP,
+        }.items():
+            with self.subTest(path=path):
+                self.assertEqual(self.verdict(path), keep)
+
+    def clean(self) -> None:
+        self.assertTrue(api.start(self.card).get("ok"))
+        self.assertIsNone(wait()["error"])
+
+    def test_clean_leaves_no_empty_folders(self):
+        self.build_copy()
+        write(self.root, "手动/留着/a.txt", "a")
+        api._save(user={"手动/留着": "keep", "手动/留着/a.txt": "del"})
+        self.clean()
+        left = sorted(p.relative_to(self.root).as_posix() for p in (self.root / "11").rglob("*"))
+        self.assertEqual(left, ["11/Dont Starve.xci", "11/Stardew [0100E65002BB8800].nsp"])
+        self.assertTrue((self.root / "手动/留着").is_dir(), "手动保留的文件夹空了也不删")
+        self.assertTrue((self.root / "emuMMC/RAW1/raw_based").is_file())
+
+    def test_clean_removes_shells_left_by_old_version(self):
+        """以前的版本清完留下的空文件夹，再清一次就没了。"""
+        write(self.root, "11/Dont Starve.xci", "xci")
+        (self.root / "11/atmosphere/contents/420000000007E51A").mkdir(parents=True)
+        (self.root / "11/switch").mkdir()
+        self.clean()
+        self.assertEqual([p.name for p in (self.root / "11").iterdir()], ["Dont Starve.xci"])
 
     def test_blacklisted_patch_folder_keeps_game_mods(self):
         """整合包和卡上的旧名单常把整个 exefs_patches 拉黑：系统补丁照清，游戏 MOD 照留。"""

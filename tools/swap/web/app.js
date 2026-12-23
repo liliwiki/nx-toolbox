@@ -1,17 +1,19 @@
 /* 换包：页面状态、框架、存储卡和整合包来源、启动。
-   其余几个文件按页面分：update.js 更新页，groups.js 更新页里的文件分组和规则，pages.js 固件、快照、设置。 */
+   其余几个文件按页面分：update.js 更新页，groups.js 更新页里的文件分组和规则，pages.js 固件、快照、设置，extras.js 附加功能。 */
 
 let api;
 const S = { page: 'update', phase: 'empty', cards: [], card: null, plan: null, source: { kind: 'none' }, sourceBusy: true,
-  open: new Set(), openDirs: new Set(), lazy: new Map(), loading: new Set(), justOpened: null, opts: {}, done: null, job: false, skip: null, notice: '', stamp: null, planNo: 0 };
+  open: new Set(), openDirs: new Set(), lazy: new Map(), loading: new Set(), justOpened: null, opts: {}, done: null, extras: null, job: false, skip: null, notice: '', stamp: null, planNo: 0 };
 const VIEW = {};
 const POLL_CARDS_MS = 1500, POLL_STAMP_MS = 3000;   // 认卡 1.5 秒一次；卡上内容 3 秒看一次，变了就重新计算
-const STEP_CLEAN = '清理旧文件', STEP_INSTALL = '安装新文件', STEP_VERIFY = '校验';
+const STEP_CLEAN = '清理旧文件', STEP_INSTALL = '安装新文件', STEP_VERIFY = '校验', STEP_EXTRAS = '写入附加功能';
 
 /* ---------- 框架 ---------- */
 const { drawSide, nav, draw, follow } = toolShell({ state: S, api: () => api, brand: '换包', views: VIEW, pages: [
   { id: 'update', name: '更新', title: '换包', icon: 'swap' }, { id: 'fw', name: '固件', title: '固件', icon: 'chip' },
-  { id: 'snaps', name: '快照', title: '快照', icon: 'clock' }, { id: 'settings', name: '设置', title: '设置', icon: 'gear', bottom: true }] });
+  { id: 'snaps', name: '快照', title: '快照', icon: 'clock' }, { id: 'extras', name: '附加功能', title: '附加功能', icon: 'box' },
+  { id: 'settings', name: '设置', title: '设置', icon: 'gear', bottom: true }],
+  back: () => extrasBack(), onBack: () => extrasUp() });
 
 /* ---------- 存储卡 ---------- */
 async function watchCards() {
@@ -31,7 +33,7 @@ async function watchCards() {
           else if (st.stamp === base) seen = null;
           // 有人在外面改了卡（比如在资源管理器里拷文件）：等两次看到的一样，也就是改完了，再重新计算
           else if (st.stamp !== seen) seen = st.stamp;
-          else { seen = null; await refreshCard(); }
+          else { seen = null; await refreshCard(); loadExtras(); }     // 附加功能里的设置也跟着卡上现在的样子
         }
       } else {
         const cards = await api.cards();
@@ -57,7 +59,7 @@ async function refreshCard() {
 }
 /* 任务开始了：之前取的指纹和正在算的计划都作废 */
 function cardBusy() { S.planNo++; S.stamp = null; }
-function pick(card) { S.card = card; S.phase = 'ready'; S.plan = null; S.done = null; S.notice = ''; if (S.page === 'update') draw(); loadPlan(); }
+function pick(card) { S.card = card; S.phase = 'ready'; S.plan = null; S.done = null; S.notice = ''; if (S.page === 'update') draw(); loadPlan(); loadExtras(); }
 /* 用户改了勾选：如果还停在"完成"页，就回到可以再次更新的状态 */
 function replan() { if (S.phase === 'done') { S.phase = 'ready'; S.done = null; paintHero(); } loadPlan(); }
 function reset() { S.planNo++; S.card = null; S.plan = null; S.stamp = null; S.done = null; S.phase = 'empty'; S.cards = []; S.open.clear(); S.openDirs.clear(); S.lazy.clear(); draw(); }
@@ -84,6 +86,7 @@ async function loadSource(kind, path) {
   S.source = r;
   if (r.error && kind === 'local') tell('不能用这个压缩包', esc(r.error));
   if (S.card && S.phase === 'ready') await loadPlan(); else paintHero();
+  loadExtras();     // 下载菜单的地址写在整合包里，换了整合包可能要重新读
   // 整合包和固件放在一起的包：整合包已经用上了，固件问一下要不要也加进「固件」
   if (r.also_firmware && r.also_firmware.length) {
     const names = r.also_firmware.map(n => `<b>${esc(n)}</b>`).join('、');
@@ -98,6 +101,16 @@ async function addFirmware(path) {
   const r = await api.firmware_add(path);
   if (r.error) tell('没有加进去', esc(r.error));
   return r;
+}
+/* 附加功能：整合包菜单里的设置和下载内容（见 core/extras.py）。读好了重新计算一次，勾了的会算进步骤 */
+async function loadExtras(reload) {
+  if (!S.extras || reload) { S.extras = { loading: true }; paintExtras(); }
+  const no = S.exNo = (S.exNo || 0) + 1, card = S.card;
+  S.exAt = Date.now();
+  const r = await api.extras(card ? card.path : null, !!reload);
+  if (no !== S.exNo || S.card !== card) return;      // 读的时候又读了一次或者换了卡：用后读的
+  S.extras = r; paintExtras();
+  if (S.card && S.phase === 'ready') loadPlan();
 }
 async function loadPlan() {
   if (!S.card) return;

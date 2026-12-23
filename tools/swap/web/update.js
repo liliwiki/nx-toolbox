@@ -42,7 +42,11 @@ const MODE = {
   update:    { eyebrow: '可以更新', go: v => `更新到 ${v}`, ask: '确认更新这个位置？', ok: '开始更新', okDel: '清掉并更新', doing: '正在更新', again: '再更新一次', done: v => `已更新到大气层 ${v}` },
   reinstall: { eyebrow: '卡上已经是这个版本，可以重装', go: v => `重新安装 ${v}`, ask: '确认重装这个位置？', ok: '开始重装', okDel: '清掉并重装', doing: '正在重装', again: '再重装一次', done: v => `已重装大气层 ${v}` },
   clean:     { eyebrow: '只清理', go: () => '开始清理', ask: '确认清理这个位置？', ok: '开始清理', okDel: '开始清理', doing: '正在清理', again: '', done: () => '清理完成' },
+  extras:    { eyebrow: '只装下载内容', go: () => '安装下载内容', ask: '确认把下载内容装到这个位置？', ok: '开始安装', okDel: '开始安装', doing: '正在安装下载内容', again: '再安装一次', done: () => '下载内容已装好' },
 };
+/* "，再加上 N 项附加功能" */
+/* 附加功能那一句：只装下载内容时是「装上 A、B」，跟着换包时是「，附加功能：A、改回你改过的 N 项设置」 */
+const extrasLine = (list, only) => list && list.length ? `${only ? '装上 ' : '，附加功能：'}${list.map(esc).join('、')}` : '';
 /* "清掉 N 个旧文件，装入 M 个新文件"：没有要清的就不提清理；ids 给数字滚动用 */
 function countLine(del, ins, has, ids) {
   const b = (cls, id, v) => ids ? `<b class="${cls}" id="${id}"></b>` : `<b>${fmt(v)}</b>`;
@@ -62,13 +66,14 @@ function paintHero() {
       <h1 class="ver">大气层 ${mode === 'update' ? `<span class="old">${c.ams}</span>${ic('arrow', 26)}` : ''}<span>${s.ams || '新版本'}</span></h1>
       <p class="lead">${s.hos ? `支持系统 ${s.hos} 及以下，` : ''}${fmt(s.files)} 个文件，${s.mb} MB${s.downloaded ? '，已经下载好了' : ''}。</p>`;
   else if (s.error) head = `<div class="eyebrow warn">读不到在线整合包</div><h1>大气层 ${c.ams || ''}</h1><p class="lead sel">${esc(s.error)}</p>`;
-  else head = `<div class="eyebrow">只清理</div><h1>清理这张卡</h1><p class="lead">不安装整合包，只按下面的勾选清掉文件。</p>`;
-  const goText = has ? (m ? m.go(s.ams || '新版本') : '请稍候') : s.error ? '重试' : MODE.clean.go();
+  else if (mode === 'extras') head = `<div class="eyebrow">${m.eyebrow}</div><h1>安装下载内容</h1><p class="lead">不安装整合包，只装「附加功能」里勾选的下载内容。</p>`;
+  else head = `<div class="eyebrow">只清理</div><h1>清理这张卡</h1><p class="lead">不安装整合包，只按下面的勾选清掉文件${t && t.extras ? '，再装上勾选的下载内容' : ''}。</p>`;
+  const goText = has ? (m ? m.go(s.ams || '新版本') : '请稍候') : s.error ? '重试' : (m || MODE.clean).go();
   const warn = !c.looks_like_sd ? '这个位置不像 Switch 存储卡，请确认选对了'
     : S.plan && !S.plan.card_mode ? '这里不是可移动存储卡，只写入整合包里的文件，不清理别的' : '';
   h.innerHTML = `${warn ? `<div class="eyebrow warn">${warn}</div>` : ''}${head}
-    ${t ? `<p class="sumline">${countLine(t.delete, t.install, has, true)}。${t.delete ? '白名单里的内容保留。' : ''}</p>` : ''}
-    <div class="row" id="act"><button class="btn pri big" id="go" ${S.sourceBusy || !t || (!s.error && !t.delete && !t.install) ? 'disabled' : ''}>${goText}</button>
+    ${t ? `<p class="sumline">${mode === 'extras' ? extrasLine(S.plan.extras, true) : countLine(t.delete, t.install, has, true) + extrasLine(S.plan.extras)}。${t.delete ? '白名单里的内容保留。' : ''}</p>` : ''}
+    <div class="row" id="act"><button class="btn pri big" id="go" ${S.sourceBusy || !t || (!s.error && !t.delete && !t.install && !t.extras) ? 'disabled' : ''}>${goText}</button>
       <button class="src" id="src" data-menu aria-haspopup="true">整合包：${srcName}${ic('down', 14)}</button><span class="sp"></span><button class="btn txt" id="rules" ${S.plan ? '' : 'disabled'}>规则</button></div>
     ${t && !t.backup ? '' : `<label class="row small muted" id="snaprow" style="gap:8px;cursor:pointer"><button class="cb" role="checkbox" aria-checked="${!!S.opts.snapshot}" id="snap" aria-label="先创建快照">${ic('check', 13, 'ck')}</button><span>先创建快照${t && t.snapshot_mb ? `，约 ${t.snapshot_mb} MB` : ''}。被清掉和被覆盖的文件之后可以恢复</span></label>`}
     <div class="menu" id="srcm">
@@ -103,8 +108,8 @@ async function start() {
   // 每次开始前都确认一遍位置和数量，免得选错了盘
   const ok = await ask({ title: m.ask, danger: true, ok: t.delete ? m.okDel : m.ok,
     body: `位置：${where}<br>${plan.card_mode ? '' : '这里不是可移动存储卡，只覆盖整合包里的文件，白名单以外的也不清理。<br>'}`
-      + `会${countLine(t.delete, t.install, has, false)}。`
-      + `${off.length && t.delete ? `<br>没有全部保留：<b>${off.join('、')}</b>。` : ''}${!has ? '<br>大气层本身也会被清掉，之后要再装一次整合包才能开机。' : ''}`
+      + `会${plan.mode === 'extras' ? extrasLine(plan.extras, true) : countLine(t.delete, t.install, has, false) + extrasLine(plan.extras)}。`
+      + `${off.length && t.delete ? `<br>没有全部保留：<b>${off.join('、')}</b>。` : ''}${!has && t.delete ? '<br>大气层本身也会被清掉，之后要再装一次整合包才能开机。' : ''}`
       + `${S.source.downloaded ? '<br>整合包已经下载好了，不用再下载。' : ''}`
       + `${!t.backup ? '' : `<br>${snap ? '会先创建快照，之后可以恢复。' : `<span style="color:var(--red)">没有开快照，${t.delete ? '清掉' : '覆盖'}后无法恢复。</span>`}`}` });
   if (!ok) return;
@@ -130,7 +135,7 @@ async function start() {
     $('#pl').textContent = `${name}（第 ${st.step + 1} 步，共 ${st.steps.length} 步）`;
     $('#pb').style.transform = `scaleX(${(st.step + st.frac) / st.steps.length})`;
     $('#ps').textContent = st.detail; $('#px').textContent = st.path;
-    pillRun(name === STEP_CLEAN ? 'clean' : name === STEP_INSTALL || name === STEP_VERIFY ? 'install' : 'wait');
+    pillRun(name === STEP_CLEAN ? 'clean' : name === STEP_INSTALL || name === STEP_VERIFY || name === STEP_EXTRAS ? 'install' : 'wait');
   });
   if (state.error || state.cancelled) {
     const fresh = await api.card(S.card.path); if (fresh.card) S.card = fresh.card;
@@ -143,10 +148,10 @@ async function start() {
   }
   S.done = state.result; if (state.result.card) S.card = state.result.card;
   S.phase = 'done'; S.plan = null; S.lazy.clear(); S.openDirs.clear(); $('#page').classList.remove('locked');
-  paintDone(); paintDevice(); paintGroups(); loadPlan();
+  paintDone(); paintDevice(); paintGroups(); loadPlan(); loadExtras();     // 换包改了设置，附加功能里也要跟着变
 }
 
-/* 不换包也能弹出：只进来看看、改了规则没换包的时候用 */
+/* 不换包也能弹出：只进来改了设置、装了下载内容的时候用 */
 async function ejectCard(e) {
   const b = e.currentTarget, c = S.card;
   if (S.job || !c) return;
@@ -162,7 +167,7 @@ function paintDone() {
   if ($('#ej2')) $('#ej2').hidden = true;      // 完成页有自己的大「安全弹出」
   h.innerHTML = `${OK_MARK}
     <h1>${MODE[d.mode].done(d.ams || c.ams || '')}</h1>
-    <p class="lead" id="dl">${d.package && d.hos ? `支持系统 ${d.hos} 及以下。` : ''}${[d.deleted ? `清掉了 ${fmt(d.deleted)} 个旧文件` : '', d.package ? `装入并校验了 ${fmt(d.installed)} 个文件` : ''].filter(Boolean).join('，')}${d.deleted ? '，白名单里的内容都还在' : ''}。</p>
+    <p class="lead" id="dl">${d.package && d.hos ? `支持系统 ${d.hos} 及以下。` : ''}${[d.deleted ? `清掉了 ${fmt(d.deleted)} 个旧文件` : '', d.package ? `装入并校验了 ${fmt(d.installed)} 个文件` : '', d.extras && d.extras.length ? `附加功能写好了：${d.extras.map(esc).join("、")}` : ""].filter(Boolean).join('，')}${d.deleted ? '，白名单里的内容都还在' : ''}。</p>
     <div class="row"><button class="btn pri big" id="ej">${ic('eject', 16)}安全弹出</button><button class="btn" id="tofw">接着装固件</button>${d.snapshot ? '<button class="btn" id="tosn">查看快照</button>' : ''}<span class="sp"></span><button class="btn txt" id="dback">返回</button></div>`;
   if (!RM) h.animate([{ opacity: 0, transform: 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 480, easing: EASE });
   $('#ej').onclick = async e => {

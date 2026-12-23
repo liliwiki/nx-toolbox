@@ -144,7 +144,7 @@ EMUMMC_INI = "emummc/emummc.ini"
 EMUMMC_KEYS = ("path", "nintendo_path", "emummc_path", "emummc_nintendo_path")
 _SYSTEM_TOPS = {"", "atmosphere", "bootloader", "switch", "config", "emummc", "nintendo", "emusd"}
 # 这些组不判断，用户自己决定
-FREE_GROUPS = ("emu", "keys", "games", "media")
+FREE_GROUPS = ("emu", "keys", "games", "media", "apps")
 
 REASONS = {
     "empty": "是空的，或者只有日志和空文件",

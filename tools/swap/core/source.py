@@ -27,10 +27,12 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core import extras
 from nxsdk import api, net
 
 BIN_7Z = Path(__file__).resolve().parent.parent / "bin" / "7z" / "7z.exe"
 RANGE_BLOCK = 256 * 1024
+MENU_LIMIT = 256 * 1024          # 菜单文件只读这么多（正常的都只有几 KB）
 ROOT_DIRS = ("atmosphere", "bootloader")
 ROOT_FILE = "payload.bin"
 FIRMWARE_MIN_NCA = 10
@@ -52,6 +54,8 @@ class Listing:
     hos: str | None = None
     lists: dict = field(default_factory=lambda: {"white": [], "black": []})
     firmware: list[str] = field(default_factory=list)   # 同一个压缩包里顺带的固件所在的文件夹（压缩包里的路径），不算整合包的文件
+    menu_url: str | None = None    # 整合包「在线下载」菜单的地址（switch/.packages/More/package.ini 里写的），见 core/extras.py
+    menu_texts: dict = field(default_factory=dict)   # 整合包里 switch/.packages 下的菜单（小写路径 → 内容）：没插卡时也能先看有哪些设置
 
     @property
     def name(self) -> str:
@@ -185,6 +189,13 @@ def _listing_from_zip(archive: zipfile.ZipFile, listing: Listing) -> Listing:
         for rel in (f"atmosphere/{key}list.txt", f"{key}list.txt"):
             text = read(rel).decode("utf-8-sig", "replace")
             listing.lists[key] += [line.strip().strip("/\\") for line in text.splitlines() if line.strip()]
+    more = read(f"{extras.PACKAGES}/{extras.MORE_INI}".lower()).decode("utf-8-sig", "replace")
+    listing.menu_url = extras.menu_url_from(more) if more else None
+    menus = f"{extras.PACKAGES}/".lower()
+    for rel in listing.files:
+        low = rel.lower()
+        if low.startswith(menus) and low.endswith(".ini"):
+            listing.menu_texts[low] = read(low, MENU_LIMIT).decode("utf-8-sig", "replace")
     return listing
 
 

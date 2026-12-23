@@ -6,7 +6,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Maintenance tools for Nintendo Switch. A launcher plus independent tools: package swap and card migration. The interface is in Simplified Chinese.
+Maintenance tools for Nintendo Switch. A launcher plus independent tools: package swap, card migration and beautify. The interface is in Simplified Chinese.
 
 > This repository is an unofficial community project. It is not affiliated with, sponsored by, or endorsed by Nintendo.
 
@@ -35,6 +35,8 @@ Everything else is removed, then the new package is installed.
 - A snapshot taken before the update lets you restore removed and overwritten files
 - Every written file is verified
 - Reads `whitelist.txt` and `blacklist.txt` shipped in the package or on the card
+- Add-ons: change the settings in the package's own menus on the computer and tick downloads to install along; both are carried through a swap
+- App store: browse, install, update and remove the store's apps
 - Firmware download and copy
 
 The built-in lists are in [tools/swap/data](tools/swap/data).
@@ -101,6 +103,7 @@ This program does not collect or send personal data. It contacts the network onl
 - Update check: reads `https://download.liliwiki.com/toolbox/version.json` and, when you choose to update, downloads the installer from the same site.
 - Online packages: when you choose an online package or firmware, it reads the file list from, and downloads from, `https://download.liliwiki.com/` (packages and firmware) or a URL you enter.
 - Download line: anything from `download.liliwiki.com` may come from its overseas line `https://global-download.liliwiki.com/` instead. To choose, the toolbox asks `https://global-download.liliwiki.com/api/line/region` which country the connection comes from (the same check the download site's own page makes) and times one request to the direct server.
+- Add-ons and app store (Swap): opening the add-ons page downloads the package's online menu, and opening the app store reads its app list, icons and screenshots, both from `https://download.nswiki.cn/`. Downloads you tick and apps you install come from the addresses named there.
 - Activation, purchase and free uses (every tool except package swap): when you open such a tool, start a write, buy or enter a code, it sends `https://download.liliwiki.com/api/license/` two hashes made from the mainboard and Windows ids (the ids cannot be recovered from them), which tool is used, whether it succeeded, and the code or order number you entered. Nothing is sent if you only use package swap.
 - When WebView2 is missing, it opens Microsoft's download link in your browser if you agree.
 

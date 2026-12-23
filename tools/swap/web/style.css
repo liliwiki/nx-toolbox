@@ -56,3 +56,5 @@
 .rl{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--hair);font-size:13px}
 .rl .mono{flex:1;min-width:0;overflow-wrap:anywhere}
 .rl.miss .mono{color:var(--faint)}
+/* 附加功能：自定义风扇曲线的滑块 */
+.rng{flex:0 1 220px;min-width:120px;accent-color:var(--blue)}

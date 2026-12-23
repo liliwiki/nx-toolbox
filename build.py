@@ -87,10 +87,15 @@ def pyinstaller(*args: str) -> None:
 def build_app() -> None:
     names = sorted(n for n in sys.stdlib_module_names if n not in STDLIB_SKIP and not n.startswith("_"))
     stdlib = [arg for name in names for arg in ("--hidden-import", name, "--collect-submodules", name)]
+    # 商店解密原生模块：本地由 native/sphdec/build.sh 编出，不在仓库里。--collect-submodules 只收 .py，dll 要单独带。
+    dll = ROOT / "nxsdk" / "_sphdec.dll"
+    extra = ["--add-binary", f"{dll}{os.pathsep}nxsdk"] if dll.is_file() else []
+    if not extra:
+        print("警告：没有 nxsdk/_sphdec.dll，打出来的包不能解密商店软件（先跑 native/sphdec/build.sh）")
     pyinstaller("--onedir", "--name", "NXToolbox", "--icon", str(ICON), "--distpath", str(ROOT / "dist"),
                 "--version-file", str(version_file("NXToolbox", "NS 工具箱")),
                 "--exclude-module", "tkinter", "--collect-submodules", "nxhost", "--collect-submodules", "nxsdk",
-                *stdlib, str(ROOT / "host.py"))
+                *stdlib, *extra, str(ROOT / "host.py"))
     for name in BUNDLED:
         shutil.copytree(ROOT / name, INTERNAL / name, ignore=shutil.ignore_patterns("__pycache__"))
     compile_paid()

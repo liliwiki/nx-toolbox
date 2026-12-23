@@ -6,7 +6,7 @@
 
 [English](README.md) | **简体中文**
 
-Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目前有换包和换卡。
+Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目前有换包、换卡和美化。
 
 > 本仓库是非官方社区项目，与 Nintendo 没有隶属、赞助或认可关系。
 
@@ -35,6 +35,8 @@ Nintendo Switch 维护工具。一个启动器加上若干独立的工具，目�
 - 更新前创建快照，清掉和覆盖的文件可以恢复
 - 写入后逐个文件校验
 - 读取整合包和存储卡自带的 `whitelist.txt`、`blacklist.txt`
+- 附加功能：在电脑上改整合包菜单里的设置，勾选要一起装的下载内容，换包后保留
+- 软件商店：浏览、安装、更新、删除商店里的软件
 - 固件下载与复制
 
 内置名单在 [tools/swap/data](tools/swap/data)。
@@ -101,6 +103,7 @@ python -m venv .venv
 - 检查更新：读取 `https://download.liliwiki.com/toolbox/version.json`，你选择更新时从同一网站下载安装程序。
 - 在线整合包：你选择在线整合包或固件时，从 `https://download.liliwiki.com/`（整合包和固件）或你填写的地址读取文件清单并下载。
 - 下载线路：从 `download.liliwiki.com` 下载的内容也可能改从海外线路 `https://global-download.liliwiki.com/` 下载。选线路时会问一下 `https://global-download.liliwiki.com/api/line/region` 当前连接来自哪个国家（和下载站网页自己的判断一样），并测一次到国内服务器的延迟。
+- 附加功能和软件商店（换包）：打开附加功能时下载整合包的在线菜单，打开软件商店时读取软件列表、图标和截图，都来自 `https://download.nswiki.cn/`；勾选的下载内容和你安装的软件从那里写明的地址下载。
 - 激活、购买和免费次数（换包以外的工具）：打开这些工具、开始写入、购买或输入激活码时，向 `https://download.liliwiki.com/api/license/` 发送主板编号和 Windows 编号算出的两个哈希值（不能还原成原来的编号）、用的是哪个工具、这次做成了没有，以及你输入的激活码或订单号。只用换包时不会发送。
 - 缺少 WebView2 时，经你同意后用浏览器打开微软的下载地址。
 

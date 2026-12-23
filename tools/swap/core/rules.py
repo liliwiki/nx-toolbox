@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,10 @@ SWITCH_ROOTS = ("atmosphere", "bootloader", "switch", "config")
 PROGRAM_ROOTS = SWITCH_ROOTS      # 程序文件夹：里面的 wav、iso 是程序自带的，不当成用户的影音和 ROM   # 不是存储卡时，只有这些（和整合包的顶层文件夹）里能清理
 LIST_FILES = ("atmosphere/whitelist.txt", "atmosphere/blacklist.txt", "whitelist.txt", "blacklist.txt")
 SD_LIST_DIRS = ("atmosphere", "")
+STORE_DIR = "switch/appstore/.get/packages"   # 软件商店每装一个软件，在这里记一个文件夹，manifest.install 里是装了哪些文件
+# 商店软件只留这两处的（软件本身、插件、它们的设置）。系统模块、补丁、SaltySD 这些跟着系统版本走，旧的可能让游戏或系统崩，
+# 照原来的规则判断（系统模块按 atmosphere/contents 的规矩、补丁按补丁的规矩）
+STORE_KEEP_ROOTS = ("switch", "config")
 
 # kind: guard = 白名单，取消保留前要再确认一次；keep = 白名单；clear = 默认清除
 GROUPS = [
@@ -44,6 +49,7 @@ GROUPS = [
     {"id": "emus", "kind": "keep", "icon": "pad", "name": "模拟器和 ROM", "desc": "模拟器和里面的游戏、存档"},
     {"id": "media", "kind": "guard", "icon": "file", "name": "视频和音乐", "desc": "自己放进卡里的视频和音乐"},
     {"id": "amiibo", "kind": "keep", "icon": "tag", "name": "Amiibo 数据", "desc": "模拟的 Amiibo"},
+    {"id": "apps", "kind": "keep", "icon": "grid", "name": "商店装的软件", "desc": "在 Switch 软件商店里装的软件和插件"},
     {"id": "linux", "kind": "keep", "icon": "layers", "name": "安卓和 Linux", "desc": "装在卡上的安卓、Linux 系统"},
     {"id": "misc", "kind": "keep", "icon": "list", "name": "白名单里的其他内容", "desc": "插件设置、主题等"},
     {"id": "black", "kind": "clear", "icon": "plug", "name": "黑名单", "desc": "旧插件和主题，留着可能开不了机"},
@@ -174,12 +180,16 @@ class RuleSet:
         self.black += [(norm(p), src, p) for p, src in extra_black if norm(p)]
         package = {norm(f) for f in package_files or []}
         self._package = package | _ancestors(package)
+        self.store: dict[str, str] = store_apps(root, package) if root else {}   # 商店装的：路径 → 商店里的软件名
+        self.store_latest: dict[str, str] = {}   # 商店里现在的版本（软件名 → 版本），plan 读到菜单时填
+        self.white += [(p, "软件商店", "apps", p) for p in self.store]
         self._package_tops = {f.split("/", 1)[0] for f in package if "/" in f}
         self._package_dirs = {"/".join(f.split("/")[:2]) for f in package if f.count("/") >= 2}   # config/ultrahand 这种两层的文件夹
         # 系统模块的 Build ID：新整合包带的，加上以前读过的整合包里见过的
         self._system_ids = patches.package_ids(package) | set(known_patch_ids or ())
         self._root = root
         self._patch_folders: dict[str, tuple[patches.PatchFolder, str | None]] = {}
+        self._switch_copies: dict[str, bool] = {}
         self._switch_roots = set(SWITCH_ROOTS) | self._package_tops
         self._user_inner = _ancestors(self.user)
         self._inner = (_ancestors(p for p, *_ in self.white) | _ancestors(p for p, *_ in self.black)
@@ -251,7 +261,18 @@ class RuleSet:
                 return True
             if parts[i] in PROGRAM_ROOTS and "/".join(parts[i:i + 2]) in self._package_dirs:
                 return True
+            if parts[i] == "switch" and self._switch_copy("/".join(parts[:i + 1])):
+                # 和卡根的 switch 一样：只有白名单里的模拟器，里面的游戏才算自己的
+                inner = "/".join(parts[i:])
+                return not any(group == "emus" and under(inner, p) for p, _, group, _ in self.white)
         return False
+
+    def _switch_copy(self, folder: str) -> bool:
+        """别的文件夹里的 switch 是不是从卡上或整合包里拷来的：旁边有 atmosphere、bootloader，或者里面有插件（.nro、.overlays）。
+        都没有就可能是自己起名叫 Switch 的影音文件夹，不算。"""
+        if folder not in self._switch_copies:
+            self._switch_copies[folder] = bool(self._root) and _looks_like_switch(os.path.join(self._root, *folder.split("/")))
+        return self._switch_copies[folder]
 
     def patch_folder(self, entry: str) -> tuple[patches.PatchFolder, str | None]:
         """exefs_patches/<名字>：里面有什么补丁，和不用留的原因（是游戏 MOD 就是 None）。"""
@@ -318,6 +339,48 @@ class RuleSet:
         return list({(r["act"], norm(r["path"])): r for r in reversed(rows)}.values())[::-1]
 
 
+def store_version(root: str, name: str) -> str:
+    """商店装的软件是哪个版本（商店记在 info.json 里）。"""
+    try:
+        with open(os.path.join(root, *STORE_DIR.split("/"), name, "info.json"), encoding="utf-8-sig") as f:
+            version = json.load(f).get("version")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return str(version).strip() if version is not None else ""
+
+
+def store_apps(root: str, package: set[str]) -> dict[str, str]:
+    """在 Switch 软件商店里装的软件：商店记的每个软件装了哪些文件（只认 switch/ 和 config/ 里的），连同这条记录。
+    软件自己的文件夹（switch/<名字>/）整个算它的，里面有它的设置。新整合包里也带了的软件不算（整合包会装新的）。
+    不是从商店装的（自己拷进去的）没有记录，照原来的规则。"""
+    folder = os.path.join(root, *STORE_DIR.split("/"))
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return {}
+    found: dict[str, str] = {}
+    for name in names:
+        record = f"{STORE_DIR}/{name}"
+        if norm(record + "/manifest.install") in package:
+            continue
+        try:
+            with open(os.path.join(folder, name, "manifest.install"), encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        found.setdefault(norm(record), name)
+        for line in lines:
+            if len(line) < 3 or line[1] != ":":
+                continue
+            path = norm(line[2:].strip())
+            parts = path.split("/")
+            if len(parts) > 2 and parts[0] == "switch" and not parts[1].startswith("."):
+                path = "/".join(parts[:2])
+            if path and path.split("/", 1)[0] in STORE_KEEP_ROOTS:
+                found.setdefault(path, name)
+    return found
+
+
 def _ancestors(paths) -> set[str]:
     result: set[str] = set()
     for path in paths:
@@ -325,6 +388,22 @@ def _ancestors(paths) -> set[str]:
         for i in range(1, len(parts)):
             result.add("/".join(parts[:i]))
     return result
+
+
+def _looks_like_switch(folder: str) -> bool:
+    def entries(path: str) -> list[os.DirEntry]:
+        try:
+            with os.scandir(path) as found:
+                return list(found)
+        except OSError:
+            return []
+
+    if any(e.name.lower() in ("atmosphere", "bootloader") and e.is_dir() for e in entries(os.path.dirname(folder))):
+        return True
+    inside = entries(folder)
+    if any(e.name.lower() in (".overlays", ".packages") or e.name.lower().endswith(".nro") for e in inside):
+        return True
+    return any(f.name.lower().endswith(".nro") for e in inside if e.is_dir(follow_symlinks=False) for f in entries(e.path))
 
 
 def _measure(path: str) -> tuple[int, int]:

@@ -4,7 +4,33 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - Unreleased
+## [0.4.0] - 2026-12-23
+
+### Added
+
+- Swap: add-ons page. The settings in the package's own on-console menus (boot entries, USB 3.0, cheats, fan curve and so on) can be changed on the computer and are written straight to the card; optional downloads can be ticked and are installed with every swap. Items that only work on the console are listed as skipped.
+- Swap: settings already on the card, settings changed here, ticked downloads and store apps are carried through a swap. "Reset to defaults after a swap" turns this off for the next swap.
+- Swap: app store page. Lists the store's apps with icon, screenshot and description; they can be searched, installed, updated, reinstalled and removed. Each file follows the package's install flags, so settings the user changed are kept on update. Apps that came with a package or were copied by hand are recognised by their files, their version is read where the file carries one, and a swap records the ones that match the store so they can be updated later.
+- Beautify tool: shows the screens currently on the card by category and replaces the one you pick with an image, cropped, scaled and rotated in the window and written straight to the right file.
+  - Fusee boot splash and Atmosphère boot logo (both inside `atmosphere/package3`; the stock boot module stays in the file), hekate boot logo and how long it is shown, and the Nintendo boot logo (IPS patches in `atmosphere/exefs_patches/nxtoolbox_logo`, firmware up to 23.6.0, only when started through Atmosphère). After a package swap the tool offers to write them again.
+  - hekate Nyx background and boot entry icons, following hekate's own lookup order.
+  - Themes in the `themes` folder: change the background, the layout or both, make a new theme, import a `.nxtheme` or a `layout.json`. Themes are only written to the card; install them on the console with NXThemes Installer.
+  - Layout store: every layout from the Themezer community by screen, previewed over your own image, with the author, the firmware it needs and its options. Downloaded once from download.liliwiki.com, works offline, and checks for a newer copy every few hours.
+  - "Restore the system default theme" deletes what NXThemes Installer put on the system, the same files its own uninstall removes.
+  - Every change keeps earlier versions (up to 20 per item, plus the original), which can be restored. The local data page shows what the layouts and versions take up on the computer and can delete them.
+- Repackaged release: card migration and beautify need activation after one migration and three writes for free. Only successful ones count, restoring never does, and the count is kept on the activation server. Package swap stays free. It also contains the fixes that were first released as 0.4.1.
+- Swap and beautify recognise the FAT32 partitions hekate-pro makes on the console's eMMC (EMUSD and the plain FAT32 one) and say so next to the drive letter and in the confirmation. An empty EMUSD is listed too, so a package can be installed onto it. Only files inside that partition are touched.
+
+### Fixed
+
+- Card migration (0.3.0): the console's eMMC connected through hekate reports itself as a removable disk and was offered as a new card; writing to it would have erased its partition table and certificates. A disk with Switch system partitions, or anything hekate exposes other than a whole SD card, is still shown but cannot be chosen, and the partition table is read again from the disk itself right before the first write. Cards with an emuMMC partition are not affected.
+- Swap: keeps hekate-pro's `emuSD` folder (its settings and file-based virtual cards) and the `.no_boot_storage` marker, which would otherwise have been cleaned as unknown files.
+- Ejecting a drive also flushes and locks other drive letters on the same disk, such as a second EMUSD.
+- Card migration: cards partitioned by hekate-pro with the files partition behind emuMMC, or with an EMUSD partition, are refused with the real reason instead of "the partition table may be damaged".
+- Swap: folders emptied by the cleaning are removed too, instead of being left as empty shells.
+- Swap: a `switch` folder copied into another folder is judged like the one at the card's root, so sounds and ROMs bundled with its programs are no longer kept as the user's own media.
+
+## [0.3.0] - 2026-12-21
 
 Version numbers now use 0.x while tools are still being added: a new tool or a big feature raises the second number, fixes raise the third, and 1.0.0 comes when the tools are complete. Earlier versions are counted as 1.0.0 → 0.1.0, 2.0.0-preview.1 → 0.2.0 and 2.0.0-preview.2 → 0.3.0. This 0.3.0 replaces 2.0.0-preview.2 and adds the installer, card migration and swap changes below. Because 0.3.0 sorts lower than 2.0.0-preview.2, an installed preview.2 does not offer it as an update; run the 0.3.0 installer once over it.
 
@@ -23,7 +49,6 @@ Version numbers now use 0.x while tools are still being added: a new tool or a b
 - Card migration: when the new card is too small for a whole file-based emuMMC image, the tool offers to keep only the emuMMC system (up to USER), with the partition table and a standard protective MBR written the way hekate does.
 - Card migration: shows how long the whole job still needs, measuring write and read speed separately.
 - Card migration: when the new card could not be ejected on its own, an "Eject new card" button appears; if another program is using the card, the tool asks before forcing it.
-- Repackaged release: card migration needs activation after one free run; only a successful migration counts, and the count is kept on the activation server. Package swap stays free.
 - Swap: the update page has a "Safely eject" button, so a card can be ejected without running a swap.
 
 ### Changed
@@ -57,7 +82,6 @@ Version numbers now use 0.x while tools are still being added: a new tool or a b
 
 ### Fixed
 
-- Repackaged release: the console's eMMC connected through hekate reports itself as a removable disk and was offered as a new card; writing to it would have erased its partition table and certificates. A disk with Switch system partitions is now refused in the list, in the check, and again right before the first write. Swap keeps hekate-pro's `emuSD` folder and the `.no_boot_storage` marker.
 - Swap: a computer data drive with a Nintendo or emuMMC folder at its root was treated as a card, and everything not whitelisted on it was removed.
 - Swap: game mods in `exefs_patches` and `nro_patches` are told apart from the package's system patches by Build ID and kept, even when the package blacklists the whole patch folder. Single-file `romfs.bin` mods are kept, only `cheats/<Build ID>.txt` counts as cheats, and `atmosphere/saves` and `hosts` are no longer removed.
 - Swap: a truncated download is reported as an error instead of being treated as complete.
@@ -65,9 +89,9 @@ Version numbers now use 0.x while tools are still being added: a new tool or a b
 - Card migration: the done page no longer says every file was checked when "check files after writing" was turned off.
 - The toolbox no longer fails to start with "No such file or directory: 'nul'" on computers whose NUL device is disabled. Uninstalling on such a computer still waits for the program to exit before deleting its folder.
 
-## [2.0.0-preview.1] - 2026-10-13
+## [0.2.0] - 2026-10-13
 
-A rewrite. Preview release.
+A rewrite.
 
 ### Changed
 
@@ -89,7 +113,7 @@ A rewrite. Preview release.
 - Retro-style launcher and sound effects.
 - Drag-and-drop of archives onto the window.
 
-## [1.0.0] - 2026-06-12
+## [0.1.0] - 2026-06-12
 
 ### Added
 
@@ -102,6 +126,7 @@ A rewrite. Preview release.
 - Separate English and Simplified Chinese project documentation.
 - Contribution guidelines, security policy, Issue templates, and Pull Request template.
 
+[0.4.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.4.0
 [0.3.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.3.0
-[2.0.0-preview.1]: https://github.com/liliwiki/nx-toolbox/releases/tag/v2.0.0-preview.1
-[1.0.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v1.0.0
+[0.2.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.2.0
+[0.1.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.1.0
