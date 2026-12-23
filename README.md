@@ -63,6 +63,7 @@ ui/                Shared styles and page shell
 tools/swap/        Package swap tool
 build.py           Build and self-test
 tests/             Tests: .venv\Scripts\python tests\run.py
+docs/              Release notes in English and Simplified Chinese
 ```
 
 Every tool has the same layout: `tool.json` (description), `main.py` (page API), `core/` (backend), `index.html` and `web/` (the page; the host inlines `web/` files when opening it).

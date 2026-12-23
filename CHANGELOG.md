@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Layout store: every layout from the Themezer community by screen, previewed over your own image, with the author, the firmware it needs and its options. Downloaded once from download.liliwiki.com, works offline, and checks for a newer copy every few hours.
   - "Restore the system default theme" deletes what NXThemes Installer put on the system, the same files its own uninstall removes.
   - Every change keeps earlier versions (up to 20 per item, plus the original), which can be restored. The local data page shows what the layouts and versions take up on the computer and can delete them.
-- Repackaged release: card migration and beautify need activation after one migration and three writes for free. Only successful ones count, restoring never does, and the count is kept on the activation server. Package swap stays free. It also contains the fixes that were first released as 0.4.1.
+- Repackaged release: card migration and beautify need activation. Checking the cards for a migration is free, and three beautify writes are free. Only successful ones count, restoring never does, and the count is kept on the activation server. Package swap stays free. It also contains the fixes that were first released as 0.4.1.
 - Swap and beautify recognise the FAT32 partitions hekate-pro makes on the console's eMMC (EMUSD and the plain FAT32 one) and say so next to the drive letter and in the confirmation. An empty EMUSD is listed too, so a package can be installed onto it. Only files inside that partition are touched.
 
 ### Fixed

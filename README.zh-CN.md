@@ -63,6 +63,7 @@ ui/                共用的样式和页面外壳
 tools/swap/        换包工具
 build.py           打包并自测
 tests/             测试：.venv\Scripts\python tests\run.py
+docs/              中英文发布说明
 ```
 
 每个工具的结构一样：`tool.json`（描述）、`main.py`（页面接口）、`core/`（后端）、`index.html` 和 `web/`（页面，宿主打开时把 `web/` 里的文件嵌进页面）。
