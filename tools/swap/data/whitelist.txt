@@ -8,6 +8,7 @@ config/cloud-quark
 config/ftpsrv
 config/NX-Mod-Manager
 switch/prod.keys
+switch/prod_emummc.keys
 switch/.overlays/FtpAutoBack.ovl
 switch/AUTOBackup-manager
 switch/JKSV

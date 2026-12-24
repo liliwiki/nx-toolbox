@@ -280,6 +280,7 @@ def download_file(url: str, path: str | os.PathLike, progress=None, check=None, 
 
 class Meter:
     """把 (已下载, 总大小) 变成 "12.3 / 45.6 MB · 2.1 MB/s · 剩余 16 秒"。
+    剩余时间另外显示的地方（见 nxsdk/eta.py）用 left=False，只要前两样。
     至少隔 SAMPLE 秒采样一次，速度按 新 0.6 + 旧 0.4 平滑，数字不乱跳。"""
     SAMPLE = 0.25
 
@@ -301,11 +302,13 @@ class Meter:
         self.speed = instant * 0.6 + self.speed * 0.4 if self.speed > 0 else instant
         self._at, self._bytes = now, done
 
-    def text(self, done: int, total: int) -> str:
+    def text(self, done: int, total: int, left: bool = True) -> str:
         self.update(done)
         parts = [f"{done / 1048576:.1f} / {total / 1048576:.1f} MB" if total else f"{done / 1048576:.1f} MB"]
         if self.speed > 0 and done < total:
-            parts.append(f"{_speed(self.speed)} · 剩余 {_remaining(int(-(-(total - done) // self.speed)))}")
+            parts.append(_speed(self.speed))
+            if left:
+                parts.append(f"剩余 {_remaining(int(-(-(total - done) // self.speed)))}")
         return " · ".join(parts)
 
 

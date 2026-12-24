@@ -6,7 +6,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Maintenance tools for Nintendo Switch. A launcher plus independent tools: package swap, card migration and beautify. The interface is in Simplified Chinese.
+Maintenance tools for Nintendo Switch. A launcher plus independent tools: package swap, card migration, beautify, saves and flashing. The interface is in Simplified Chinese.
 
 > This repository is an unofficial community project. It is not affiliated with, sponsored by, or endorsed by Nintendo.
 
@@ -43,11 +43,22 @@ The built-in lists are in [tools/swap/data](tools/swap/data).
 
 ## Other tools
 
-The installer also contains card migration (since 0.3.0) and beautify (since 0.4.0). They are closed source and not part of this repository. Checking cards for a migration is free, writing the new card needs activation. Beautify gives you three free writes without activation; only successful ones count. Package swap stays free.
+The installer also contains card migration, beautify, saves and flashing. They are closed source and not part of this repository. Package swap stays free.
+
+- **Card migration**: moves an old card to a new one as it is and copies only the used parts of an emuMMC. Checking is free, writing the new card needs activation
+- **Beautify**: replaces boot screens, the hekate background and icons, and themes with your images. Three free writes without activation
+- **Saves**: takes game saves out of an emuMMC, the console's internal storage or a `rawnand.bin`, even when the system no longer starts. The saves of one game are free without activation
+- **Flash**: rebuilds the genuine system from the console's own keys and backup plus official firmware. Preparing and checking is free, writing to the console needs activation
+
+Saves and Flash put [NX_Extract](https://github.com/liliwiki/nx-extract) on the card to get the keys and the backup on the console. It is a separate open-source program (GPLv2) that only reads the console's internal storage.
 
 ## Safety
 
 The swap tool deletes and overwrites files on the storage card. Confirm you picked the right card and review the list before updating. Snapshots reduce risk but do not replace a full backup; the Nintendo and emuMMC folders are too large to be included in snapshots.
+
+The beautify tool only writes the files of the screen you replace (restoring the default theme deletes only the files NXThemes Installer installs), and keeps the earlier version so it can be restored.
+
+The saves tool only reads. The flash tool erases the games, saves and users on the console (only "repair" can keep them, when the check allows it). Choosing the wrong model or a system older than the console has already run, or losing power halfway, can leave it unable to start. Back up the whole eMMC first, and check the model and serial before writing.
 
 Do not post console keys, certificates, saves, or device identifiers in public issues. Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
@@ -102,9 +113,10 @@ Release installers and portable zips are built locally by the maintainer with `b
 This program does not collect or send personal data. It contacts the network only for these features:
 
 - Update check: reads `https://download.liliwiki.com/toolbox/version.json` and, when you choose to update, downloads the installer from the same site.
-- Online packages: when you choose an online package or firmware, it reads the file list from, and downloads from, `https://download.liliwiki.com/` (packages and firmware) or a URL you enter.
+- Online packages and firmware: when you choose an online package or firmware (Swap, Flash), it reads the file list from, and downloads from, `https://download.liliwiki.com/` (packages and firmware) or a URL you enter.
 - Download line: anything from `download.liliwiki.com` may come from its overseas line `https://global-download.liliwiki.com/` instead. To choose, the toolbox asks `https://global-download.liliwiki.com/api/line/region` which country the connection comes from (the same check the download site's own page makes) and times one request to the direct server.
 - Add-ons and app store (Swap): opening the add-ons page downloads the package's online menu, and opening the app store reads its app list, icons and screenshots, both from `https://download.nswiki.cn/`. Downloads you tick and apps you install come from the addresses named there.
+- Layout store (Beautify): when you open the layout list, it downloads `https://download.liliwiki.com/toolbox/themezer-layouts.zip` (a mirror of the Themezer community layouts) and keeps it on the computer; after that it only asks the same address every few hours whether the file changed.
 - Activation, purchase and free uses (every tool except package swap): when you open such a tool, start a write, buy or enter a code, it sends `https://download.liliwiki.com/api/license/` two hashes made from the mainboard and Windows ids (the ids cannot be recovered from them), which tool is used, whether it succeeded, and the code or order number you entered. Nothing is sent if you only use package swap.
 - When WebView2 is missing, it opens Microsoft's download link in your browser if you agree.
 

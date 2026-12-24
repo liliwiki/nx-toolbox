@@ -3,12 +3,12 @@
 /* ---------- 固件 ---------- */
 VIEW.fw = async pg => {
   let tab = 'online', data = null;
-  pg.innerHTML = `<div><h2>固件</h2><p class="lead">${S.card ? `把系统固件放进存储卡，再用 Daybreak 安装。${S.card.hos ? `卡上的大气层 ${S.card.ams} 最高支持系统 ${S.card.hos}。` : ''}` : '先在「更新」里连接存储卡，才能安装固件。'}</p></div>
+  pg.innerHTML = `${pageHead('固件', `${S.card ? `把系统固件放进存储卡，再用 Daybreak 安装。${S.card.hos ? `卡上的大气层 ${S.card.ams} 最高支持系统 ${S.card.hos}。` : ''}` : '先在「更新」里连接存储卡，才能安装固件。'}`, '', '')}
     <div class="row"><div class="seg" id="fwt"><span class="th"></span><button data-v="online">在线</button><button data-v="local">本地</button></div><span class="sp"></span><button class="btn" id="fwa">添加本地固件…</button><button class="btn txt" id="fwr">刷新</button></div>
     <div class="card" id="fwl"><div class="li"><div><span class="d">正在读取固件列表…</span></div></div></div>`;
   const paint = () => {
     const items = data[tab], note = tab === 'online' && data.online_error ? data.online_error : items.length ? '' : tab === 'local' ? '还没有本地固件。' : '在线列表是空的。';
-    $('#fwl').innerHTML = note ? `<div class="li"><div><span class="d sel">${esc(note)}</span></div></div>` : items.map((f, i) => `<div class="li" data-i="${i}"><span class="gi">${ic('chip', 17)}</span><div><strong>${esc(f.name)}</strong><span class="d">${[f.mb ? f.mb + ' MB' : tab === 'online' ? (f.downloaded ? '已经下载好了' : '在线') : '', f.compatible === false ? `高于卡上大气层支持的 ${data.hos}` : ''].filter(Boolean).join(' · ')}</span></div>${f.compatible == null ? '' : `<span class="tag ${f.compatible ? 'ok' : 'warn'}">${f.compatible ? '兼容' : '可能不兼容'}</span>`}${tab === 'local' ? '<button class="btn txt" data-del>删除</button>' : ''}<button class="btn" data-ins ${S.card ? '' : 'disabled'}>安装</button></div>`).join('');
+    $('#fwl').innerHTML = note ? `<div class="li"><div><span class="d sel">${esc(note)}</span></div></div>` : items.map((f, i) => `<div class="li" data-i="${i}">${tile('chip', '#5e5ce6')}<div><strong>${esc(f.name)}</strong><span class="d">${[f.mb ? f.mb + ' MB' : tab === 'online' ? (f.downloaded ? '已经下载好了' : '在线') : '', f.compatible === false ? `高于卡上大气层支持的 ${data.hos}` : ''].filter(Boolean).join(' · ')}</span></div>${f.compatible == null ? '' : `<span class="tag ${f.compatible ? 'ok' : 'warn'}">${f.compatible ? '兼容' : '可能不兼容'}</span>`}${tab === 'local' ? '<button class="btn txt" data-del>删除</button>' : ''}<button class="btn" data-ins ${S.card ? '' : 'disabled'}>安装</button></div>`).join('');
     $$('[data-del]', pg).forEach(b => b.onclick = async () => {
       const f = data.local[+b.closest('.li').dataset.i];
       if (!await ask({ title: '删除这个固件？', danger: true, ok: '删除', body: `会从电脑上删掉 ${esc(f.name)}，之后要用得重新添加或下载。已经放进存储卡的不受影响。` })) return;
@@ -28,7 +28,7 @@ VIEW.fw = async pg => {
     // 安装按钮变成停止：没有快照可恢复，但新建的固件文件夹停下来会整个删掉，卡上不留半套固件
     btn.textContent = '停止'; btn.disabled = false;
     btn.onclick = async () => { btn.disabled = true; btn.textContent = '正在停止…'; await api.stop(); };
-    const state = await follow(st => { const pct = Math.round((st.step + st.frac) / st.steps.length * 100); bar.style.transform = `scaleX(${pct / 100})`; d.textContent = `${pct}% · ${st.steps[st.step] || ''} ${st.detail}`; });
+    const state = await follow(st => { const pct = Math.round((st.step + st.frac) / st.steps.length * 100); bar.style.transform = `scaleX(${pct / 100})`; d.textContent = [`${pct}%`, `${st.steps[st.step] || ''} ${st.detail}`, etaText(st)].filter(Boolean).join(' · '); });
     refreshCard();     // 卡上多了固件（没装好也可能已经复制了一部分），更新页马上重新计算
     const where = `<span class="mono sel">${esc(S.card.letter)}${S.card.is_drive ? '' : '\\'}${esc(item.name)}\\</span>`;
     const left = state.danger ? `<br><br>卡上本来就有 ${where} 这个文件夹，里面的固件现在不完整，请不要用它安装。重新安装一次就好了。` : '';
@@ -64,11 +64,11 @@ VIEW.fw = async pg => {
 
 /* ---------- 快照 ---------- */
 VIEW.snaps = async pg => {
-  pg.innerHTML = `<div><h2>快照</h2><p class="lead">每次更新前清掉和覆盖的文件都会存一份，出问题可以放回去。</p></div>
+  pg.innerHTML = `${pageHead('快照', '每次更新前清掉和覆盖的文件都会存一份，出问题可以放回去。', '', '')}
     <div class="row"><span class="small muted" id="snt"></span><span class="sp"></span><button class="btn" id="sna">全部删除</button></div><div class="card" id="snl"></div>`;
   const paint = data => {
     if (!document.body.contains(pg)) return;
-    $('#snl').innerHTML = data.items.length ? data.items.map(s => `<div class="li" data-id="${s.id}"><span class="gi">${ic('clock', 17)}</span><div><strong>${esc(s.title)}</strong><span class="d">${s.time} · ${s.files} 个文件 · ${s.mb} MB · 来自 ${esc(s.sd)}</span></div><button class="btn txt" data-d>删除</button><button class="btn" data-r>恢复</button></div>`).join('') : '<div class="li"><div><span class="d">还没有快照。</span></div></div>';
+    $('#snl').innerHTML = data.items.length ? data.items.map(s => `<div class="li" data-id="${s.id}">${tile('clock', '#ff9500')}<div><strong>${esc(s.title)}</strong><span class="d">${s.time} · ${s.files} 个文件 · ${s.mb} MB · 来自 ${esc(s.sd)}</span></div><button class="btn txt" data-d>删除</button><button class="btn" data-r>恢复</button></div>`).join('') : '<div class="li"><div><span class="d">还没有快照。</span></div></div>';
     $('#snt').textContent = `${data.items.length} 个快照，共 ${data.mb} MB，最多保留 ${data.max} 个`; $('#sna').disabled = !data.items.length;
     $$('[data-d]', pg).forEach(b => b.onclick = async () => {
       const s = data.items.find(x => x.id === b.closest('.li').dataset.id);
@@ -83,7 +83,7 @@ VIEW.snaps = async pg => {
       if (r.error) { tell('没有开始', esc(r.error)); return; }
       cardBusy();
       $$('[data-r],[data-d]', pg).forEach(x => x.disabled = true);
-      const state = await follow(st => { b.textContent = Math.round(st.frac * 100) + '%'; });
+      const state = await follow(st => { b.textContent = [Math.round(st.frac * 100) + '%', etaText(st, true)].filter(Boolean).join(' · '); });
       if (state.error) await tell('没有恢复完', esc(state.error)); else toast(`已恢复 ${state.result.files} 个文件`);
       const fresh = await api.card(S.card.path); if (fresh.card) S.card = fresh.card;
       S.plan = null; S.phase = 'ready'; loadPlan(); paint(await api.snapshots());
@@ -95,7 +95,7 @@ VIEW.snaps = async pg => {
 
 /* ---------- 设置 ---------- */
 VIEW.settings = pg => {
-  pg.innerHTML = `<div><h2>设置</h2><p class="lead">只对换包这个工具生效。</p></div>
+  pg.innerHTML = `${pageHead('设置', '只对换包这个工具生效。', '', '')}
     <div class="sec">整合包</div><div class="card"><div class="li"><div><strong>在线下载地址</strong><span class="d">${S.opts.url ? '正在使用自定义地址' : '正在使用默认地址。想换成别的再填'}</span></div><input class="inp mono" id="url" value="${esc(S.opts.url)}" placeholder="自定义地址（可不填）" spellcheck="false" aria-label="自定义在线下载地址"><button class="btn txt" id="urld" ${S.opts.url ? '' : 'disabled'}>恢复默认</button></div></div>
     <div class="sec">安全</div><div class="card">
       <div class="li"><div><strong>更新前先创建快照</strong><span class="d">清掉和覆盖的文件可以恢复</span></div><button class="sw" role="switch" aria-checked="${!!S.opts.snapshot}" data-k="snapshot" aria-label="更新前先创建快照"></button></div>

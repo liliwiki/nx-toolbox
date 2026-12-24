@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from nxsdk.eta import Eta, Part
+
 
 # ======== 设置、操作记录、权限（跨进程共用的文件） ========
 
@@ -232,6 +234,7 @@ class Job:
         self._cancel = threading.Event()
         self._resume = threading.Event()
         self._resume.set()
+        self._eta = Eta(steps)
         self._state = {"title": title, "steps": steps, "step": 0, "frac": 0.0, "detail": "", "path": "", "item": "", "notes": [""] * len(steps),
                        "running": True, "danger": False, "cancelled": False, "error": None, "result": None}
 
@@ -252,6 +255,7 @@ class Job:
             self._update(error=report(exc, f"任务失败：{self._state['title']}"))
         finally:
             keep_awake(False)
+            self._eta.remember()
             self._update(running=False)
 
     def _update(self, **changes) -> None:
@@ -259,10 +263,17 @@ class Job:
             self._state.update(changes)
 
     def snapshot(self) -> dict:
+        """现在的状态。进行中的带上 eta：还要多久，和页面上怎么说（见 nxsdk/eta.py）。"""
         with self._lock:
-            return dict(self._state)
+            state = dict(self._state)
+            state["eta"] = self._eta.look(state["step"], state["frac"], not self._resume.is_set()) if state["running"] else None
+            return state
 
     # ---- 任务代码调用 ----
+
+    def plan(self, step: str, parts: list[Part] | None) -> None:
+        """这一步要做多少事，用来估剩余时间（见 nxsdk/eta.py）。任务开始时把每一步都说一遍，知道得更准了再说一次。"""
+        self._eta.plan(step, parts)
 
     def _close_step(self) -> None:
         """当前这一步做完了：没写过结果的话，把它最后的数量留下来，页面上显示在这一步旁边。"""

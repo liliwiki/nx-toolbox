@@ -30,6 +30,8 @@ const ICONS = {
   disk: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M12 3.5v3"/>',
   bolt: '<path d="M13 3 5 13h6l-1 8 8-10h-6z"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  find: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+  warn: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17h.01"/>',
   box: '<path d="m4 8 8-4 8 4v8l-8 4-8-4z"/><path d="m4 8 8 4 8-4M12 12v8"/>',
 };
 const ic = (n, s = 18, c = '') => `<svg class="${c}" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ICONS.box}</svg>`;
@@ -59,6 +61,27 @@ function appIcon(icon, small) {
     <rect width="120" height="120" rx="27" fill="url(#${id}b)"/><rect width="120" height="120" rx="27" fill="url(#${id}h)"/>
     ${art}</svg></span>`;
 }
+
+// 这个工具自己的图标（icon.json），打开页面时由 host.render_page 填进来；启动器里是空的
+const TOOL_ICON = null/*TOOL_ICON*/;
+
+/* 新版外观的页头：大标题、一句说明、主按钮，右边是工具自己的图标。title、lead、body 都是 HTML，外面来的文字先 esc。
+   主按钮加上 data-main，页面往下滚、它看不见了，导航栏右边会出现同一个按钮；
+   按下去要清空东西的，再加 data-warn="会清空游戏和存档"，这句话跟着按钮一起出现在导航栏里。
+   art 是右边的图，不写就是工具图标，完成页用 OK_MARK。 */
+const pageHead = (title, lead = '', body = '', art = TOOL_ICON ? appIcon(TOOL_ICON) : '') => `<header class="head"><div class="head-t"><h1>${title}</h1>${lead ? `<p class="lead">${lead}</p>` : ''}${body}</div>${art}</header>`;
+// 列表里的彩色小图标，和侧栏的是一套
+const tile = (icon, tint) => `<span class="gi tint" style="--tint:${esc(tint)}">${ic(icon)}</span>`;
+// 要在主机上一步一步做的事：[[标题, 说明]…]，都是 HTML
+const stepList = list => `<div class="card">${list.map(([title, text], i) => `<div class="li nth"><span class="no">${i + 1}</span><div><strong>${title}</strong>${text ? `<span class="d">${text}</span>` : ''}</div></div>`).join('')}</div>`;
+// 工具要用密钥、卡上又没有时，在主机上怎么提取（NX_Extract 由工具放到卡上）
+const KEY_STEPS = [
+  ['在 hekate 里打开 Payloads，点 NX_Extract', '卡是从读卡器连的，先插回主机。数据线也连上电脑'],
+  ['点「单独提取」，再点「提取正版系统密钥」', '虚拟系统用的也是这一份。只读取主机，不改动系统'],
+  ['做完点「把卡连到电脑」', '也可以关机，把卡插回读卡器。连上以后这里自动接着做'],
+];
+const warnLine = text => `<p class="warnline">${ic('warn', 19)}<span>${text}</span></p>`;
+const searchBox = (id, hint, value = '') => `<label class="fld">${ic('find', 15)}<input id="${id}" placeholder="${esc(hint)}" value="${esc(value)}"></label>`;
 
 function applyTheme(theme) {
   theme === 'light' || theme === 'dark' ? document.documentElement.dataset.scheme = theme : delete document.documentElement.dataset.scheme;
@@ -144,17 +167,51 @@ const OK_MARK = '<svg class="okmark" viewBox="0 0 56 56" fill="none" stroke="cur
 /* 工具窗口的框架：侧栏切页、导航栏的标题和返回、跟着后台任务走。页面只管往 views 里填内容。
    state 是页面自己的状态对象，这里只用它的 page 和 job。
    pages：[{ id, name 侧栏上的名字, title 页面标题, icon, bottom 放在侧栏底部 }]
-   back()：现在能返回的话给出按钮上的字，不能就返回空；onBack()：点了返回之后做什么。 */
-function toolShell({ state, api, brand, pages, views, back = () => '', onBack = () => {} }) {
+   back()：现在能返回的话给出按钮上的字，不能就返回空；onBack()：点了返回之后做什么。
+
+   新版外观（浮起来的侧栏、彩色小图标、大标题、圆角列表）写 look: 2 就用上，不写的还是原来的样子。用了以后：
+   - pages 每一项多一个 tint（小图标的底色）。pages 也可以是函数，侧栏内容跟着状态变；某一项写了 on 就按它决定是不是选中；
+   - onNav(id)：侧栏上点的不是页面时自己处理，处理了返回 true；
+   - steps()：一步接一步的工具在侧栏里写清楚走到哪了，返回 [{ name, state: 'past' | 'now' | '' }]，只看不能点；
+   - 导航栏里的标题自动跟当前页的大标题一样，想写别的就在 h1 上加 data-nav；
+   - 页头用 pageHead，危险的提醒用 warnLine，搜索框用 searchBox，都在上面。 */
+function toolShell({ state, api, brand, pages, views, back = () => '', onBack = () => {}, look = 1, onNav = () => false, steps = () => [] }) {
   const HIDE_TITLE_AT = 44, POLL_JOB_MS = 150;
   const main = $('#main'), navbar = $('#navbar'), backBtn = $('#back');
-  const settle = () => navbar.classList.toggle('scrolled', main.scrollTop > HIDE_TITLE_AT);
+  const v2 = look === 2, slot = navbar.lastElementChild;
+  const listed = () => typeof pages === 'function' ? pages() : pages;
+  const settle = () => { navbar.classList.toggle('scrolled', main.scrollTop > HIDE_TITLE_AT); if (v2) mirror(); };
+  /* 主按钮滚出去了，就在导航栏右边放一个一样的，点它等于点原来那个 */
+  function mirror() {
+    const h1 = $('#page h1'), name = h1 && (h1.dataset.nav || h1.textContent);
+    if (name && $('#navtitle').textContent !== name) $('#navtitle').textContent = name;
+    const b = $('#page [data-main]'), gone = !!b && !state.job && b.getBoundingClientRect().bottom < navbar.getBoundingClientRect().bottom;
+    const html = gone ? `${b.dataset.warn ? `<span class="navwarn">${esc(b.dataset.warn)}</span>` : ''}<button class="${esc(b.className.replace(/\bbig\b/, ''))}" ${b.disabled ? 'disabled' : ''}>${esc(b.textContent.trim())}</button>` : '';
+    navbar.classList.toggle('warned', gone && !!b.dataset.warn);
+    if (slot._html === html) return;
+    slot._html = html; slot.innerHTML = html;
+    if (gone) slot.querySelector('button').onclick = () => $('#page [data-main]')?.click();
+  }
+  if (v2) {
+    $('#shell').classList.add('v2'); slot.classList.add('navgo');
+    let waiting = false;
+    new MutationObserver(() => { if (waiting) return; waiting = true; requestAnimationFrame(() => { waiting = false; mirror(); }); })
+      .observe(main, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'class', 'data-warn'] });
+  }
+  const isOn = p => p.on ?? state.page === p.id;
+  const navIcon = p => v2 ? `<span class="nt" style="--tint:${esc(p.tint || '#8e8e93')}">${ic(p.icon, 15)}</span>` : ic(p.icon);
+  const stepRow = (s, i) => `<li class="nav step ${s.state === 'now' ? 'on' : s.state}" title="${esc(s.name)}" ${s.state === 'now' ? 'aria-current="step"' : ''}><span class="nt">${s.state === 'past' ? ic('check', 14) : i + 1}</span><span>${esc(s.name)}</span></li>`;
   function drawSide() {
-    $('#side').innerHTML = `<div class="brand">${esc(brand)}</div>` + pages.map(p =>
-      `${p.bottom ? '<span class="sp"></span>' : ''}<button class="nav ${state.page === p.id ? 'on' : ''}" data-p="${p.id}" title="${esc(p.name)}" aria-label="${esc(p.name)}" ${state.page === p.id ? 'aria-current="page"' : ''}>${ic(p.icon)}<span>${esc(p.name)}</span></button>`).join('');
-    $$('#side .nav').forEach(x => x.onclick = () => nav(x.dataset.p));
+    const list = steps(), flow = list.length ? `<ol class="steps">${list.map(stepRow).join('')}</ol>` : '';
+    const rows = listed().map(p =>
+      `${p.bottom ? '<span class="sp"></span>' : ''}<button class="nav ${isOn(p) ? 'on' : ''}" data-p="${esc(p.id)}" title="${esc(p.name)}" aria-label="${esc(p.name)}" ${isOn(p) ? 'aria-current="page"' : ''}>${navIcon(p)}<span>${esc(p.name)}</span></button>`);
+    const end = listed().findIndex(p => p.bottom);
+    rows.splice(end < 0 ? rows.length : end, 0, flow);
+    $('#side').innerHTML = `<div class="brand">${esc(brand)}</div>` + rows.join('');
+    $$('#side button.nav').forEach(x => x.onclick = () => nav(x.dataset.p));
   }
   async function nav(p) {
+    if (onNav(p)) return;
     if (p === state.page) return;
     if (state.job) { toast('有任务在进行，完成后再切换'); return; }
     if (!RM) await Promise.race([$('#page').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 130, fill: 'forwards' }).finished, sleep(180)]);
@@ -163,7 +220,7 @@ function toolShell({ state, api, brand, pages, views, back = () => '', onBack = 
   function draw(still) {
     const old = $('#page'), pg = document.createElement('div'), top = main.scrollTop;
     pg.className = 'page' + (still ? ' still' : ''); pg.id = 'page'; old.replaceWith(pg);
-    $('#navtitle').textContent = pages.find(p => p.id === state.page).title;
+    $('#navtitle').textContent = listed().find(p => p.id === state.page)?.title || brand;
     if (backBtn) {
       const label = state.job ? '' : back();
       backBtn.hidden = !label;
@@ -190,6 +247,13 @@ function toolShell({ state, api, brand, pages, views, back = () => '', onBack = 
   document.addEventListener('mouseup', e => { if (e.button === 3) goBack(); });
   return { drawSide, nav, draw, follow };
 }
+
+/* 剩余时间：所有工具同一种说法，话是 nxsdk/eta.py 写好的，这里只管显示。
+   把 ETA 放进进度条旁边，follow 每次回来调一次 showEta(st)；st 是 progress() 返回的状态。
+   没有地方单独放的（按钮、一行小字）用 etaText(st, 要短的吗)，没有数的时候是空的。 */
+const ETA = '<span class="eta"></span>';
+const etaText = (st, short) => (st && st.running !== false && st.eta && st.eta[short ? 'short' : 'text']) || '';
+const showEta = (st, root = document) => $$('.eta', root).forEach(el => { const t = etaText(st); if (el.textContent !== t) el.textContent = t; });
 
 /* 收费工具的免费次数。freeNote 放在页面里要显示的地方，showFree 问一次服务器再填进去；激活过的不显示。
    text：{ temp: 有临时码时怎么说, left: n => 还剩 n 次时怎么说（没有免费次数的工具不写）, over: 用完了、要激活时怎么说, held: 这一次留给别的事了怎么说 } */

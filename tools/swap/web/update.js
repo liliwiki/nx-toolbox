@@ -3,10 +3,10 @@
 /* ---------- 更新页 ---------- */
 VIEW.update = pg => {
   if (S.phase === 'empty') {
-    pg.innerHTML = `<div><h2>换包</h2><p class="lead">插上 Switch 的存储卡，其余的交给它。</p></div>
+    pg.innerHTML = `${pageHead('换包', '插上 Switch 的存储卡，其余的交给它。')}
     <div class="card empty"><div class="slot">${ic('sd', 48)}</div><div><h3>${S.notice ? esc(S.notice) : '正在等待存储卡…'}</h3><p class="muted" style="margin-top:4px">${S.notice ? '正在等待存储卡…' : '会自动识别，不用点刷新。'}</p></div>
       <button class="btn" id="manual">手动选择文件夹…</button></div>
-    ${S.cards.length ? `<div class="sec">检测到的存储卡</div><div class="card">${S.cards.map((c, i) => `<button class="pick" data-i="${i}"><span class="gi">${ic('sd')}</span><div style="flex:1"><strong style="font-weight:500">${esc(c.label)}</strong><div class="small muted">${esc(c.letter)}${c.place ? ` · ${esc(c.place)}` : ''} · ${esc(c.fs)}${c.ams ? ` · 大气层 ${c.ams}` : ''}</div></div><span class="small faint">已用 ${c.used_gb} / ${c.total_gb} GB</span>${ic('chev', 16)}</button>`).join('')}</div>` : ''}
+    ${S.cards.length ? `<div class="sec">检测到的存储卡</div><div class="card">${S.cards.map((c, i) => `<button class="pick" data-i="${i}">${tile('sd', '#0a84ff')}<div style="flex:1"><strong style="font-weight:500">${esc(c.label)}</strong><div class="small muted">${esc(c.letter)}${c.place ? ` · ${esc(c.place)}` : ''} · ${esc(c.fs)}${c.ams ? ` · 大气层 ${c.ams}` : ''}</div></div><span class="small faint">已用 ${c.used_gb} / ${c.total_gb} GB</span>${ic('chev', 16)}</button>`).join('')}</div>` : ''}
     <div class="sec">怎么把卡连到电脑</div>
     <div class="card pad"><div class="how">
       <div><b>1</b><p><strong>hekate 挂载：</strong>关机后按住音量减再按电源进入 hekate，用数据线连电脑，点「工具」「USB 工具」「SD 卡」。</p></div>
@@ -17,10 +17,11 @@ VIEW.update = pg => {
     return;
   }
   const c = S.card;
-  pg.innerHTML = `<div class="dev"><span class="ico">${ic('sd', 22)}</span><div><strong>${esc(c.label)}</strong><span class="small muted">${esc(c.letter)}${c.fs ? ' · ' + esc(c.fs) : ''}</span>${c.place ? `<span class="small muted" style="display:block">${esc(c.place)}</span>` : ''}</div>
+  pg.innerHTML = `<div class="hero" id="hero"></div>
+    <div class="card dev">${tile('sd', '#0a84ff')}<div class="who"><strong>${esc(c.label)}</strong><span class="small muted">${esc(c.letter)}${c.fs ? ' · ' + esc(c.fs) : ''}</span>${c.place ? `<span class="small muted" style="display:block">${esc(c.place)}</span>` : ''}</div>
       <div class="use"><div class="meter"><b id="mt"></b></div><div class="small faint" style="margin-top:4px" id="mtt"></div></div>
-      <span class="sp"></span><button class="btn" id="ej2">${ic('eject', 15)}安全弹出</button><button class="btn" id="chg">换一张卡</button></div>
-    <div class="card pad hero" id="hero"></div><div id="groups" style="display:contents"></div>`;
+      <button class="btn" id="ej2">${ic('eject', 15)}安全弹出</button><button class="btn" id="chg">换一张卡</button></div>
+    <div id="groups" style="display:contents"></div>`;
   paintDevice();
   $('#chg').onclick = () => { if (S.job) return; S.skip = S.card.path; reset(); };
   $('#ej2').onclick = ejectCard;
@@ -61,21 +62,21 @@ function paintHero() {
   const srcName = S.sourceBusy ? '读取中…' : has ? esc(s.name) : '不安装';
   const mode = S.plan ? S.plan.mode : null, m = MODE[mode];     // 计划还没算出来时 m 是空的
   let head;
-  if (S.sourceBusy) head = `<div class="eyebrow">正在读取整合包的内容…</div><h1>大气层 ${c.ams || ''}</h1><p class="lead">只读取文件清单，不会下载整个包。</p>`;
+  if (S.sourceBusy) head = `<div class="eyebrow">正在读取整合包的内容…</div><h1 data-nav="换包">大气层 ${c.ams || ''}</h1><p class="lead">只读取文件清单，不会下载整个包。</p>`;
   else if (has) head = `<div class="eyebrow">${m ? m.eyebrow : '正在检查这张卡…'}</div>
-      <h1 class="ver">大气层 ${mode === 'update' ? `<span class="old">${c.ams}</span>${ic('arrow', 26)}` : ''}<span>${s.ams || '新版本'}</span></h1>
+      <h1 class="ver" data-nav="换包">大气层 ${mode === 'update' ? `<span class="old">${c.ams}</span>${ic('arrow', 26)}` : ''}<span>${s.ams || '新版本'}</span></h1>
       <p class="lead">${s.hos ? `支持系统 ${s.hos} 及以下，` : ''}${fmt(s.files)} 个文件，${s.mb} MB${s.downloaded ? '，已经下载好了' : ''}。</p>`;
-  else if (s.error) head = `<div class="eyebrow warn">读不到在线整合包</div><h1>大气层 ${c.ams || ''}</h1><p class="lead sel">${esc(s.error)}</p>`;
+  else if (s.error) head = `<div class="eyebrow warn">读不到在线整合包</div><h1 data-nav="换包">大气层 ${c.ams || ''}</h1><p class="lead sel">${esc(s.error)}</p>`;
   else if (mode === 'extras') head = `<div class="eyebrow">${m.eyebrow}</div><h1>安装下载内容</h1><p class="lead">不安装整合包，只装「附加功能」里勾选的下载内容。</p>`;
   else head = `<div class="eyebrow">只清理</div><h1>清理这张卡</h1><p class="lead">不安装整合包，只按下面的勾选清掉文件${t && t.extras ? '，再装上勾选的下载内容' : ''}。</p>`;
   const goText = has ? (m ? m.go(s.ams || '新版本') : '请稍候') : s.error ? '重试' : (m || MODE.clean).go();
   const warn = !c.looks_like_sd ? '这个位置不像 Switch 存储卡，请确认选对了'
     : S.plan && !S.plan.card_mode ? '这里不是可移动存储卡，只写入整合包里的文件，不清理别的' : '';
-  h.innerHTML = `${warn ? `<div class="eyebrow warn">${warn}</div>` : ''}${head}
+  h.innerHTML = `<div class="head"><div class="head-t">${warn ? `<div class="eyebrow warn">${warn}</div>` : ''}${head}
     ${t ? `<p class="sumline">${mode === 'extras' ? extrasLine(S.plan.extras, true) : countLine(t.delete, t.install, has, true) + extrasLine(S.plan.extras)}。${t.delete ? '白名单里的内容保留。' : ''}</p>` : ''}
-    <div class="row" id="act"><button class="btn pri big" id="go" ${S.sourceBusy || !t || (!s.error && !t.delete && !t.install && !t.extras) ? 'disabled' : ''}>${goText}</button>
-      <button class="src" id="src" data-menu aria-haspopup="true">整合包：${srcName}${ic('down', 14)}</button><span class="sp"></span><button class="btn txt" id="rules" ${S.plan ? '' : 'disabled'}>规则</button></div>
-    ${t && !t.backup ? '' : `<label class="row small muted" id="snaprow" style="gap:8px;cursor:pointer"><button class="cb" role="checkbox" aria-checked="${!!S.opts.snapshot}" id="snap" aria-label="先创建快照">${ic('check', 13, 'ck')}</button><span>先创建快照${t && t.snapshot_mb ? `，约 ${t.snapshot_mb} MB` : ''}。被清掉和被覆盖的文件之后可以恢复</span></label>`}
+    <div class="row" id="act"><button class="btn pri big" id="go" data-main ${S.sourceBusy || !t || (!s.error && !t.delete && !t.install && !t.extras) ? 'disabled' : ''}>${goText}</button>
+      <button class="src" id="src" data-menu aria-haspopup="true">整合包：${srcName}${ic('down', 14)}</button><button class="btn txt" id="rules" ${S.plan ? '' : 'disabled'}>规则</button></div>
+    ${t && !t.backup ? '' : `<label class="row small muted" id="snaprow" style="gap:8px;cursor:pointer"><button class="cb" role="checkbox" aria-checked="${!!S.opts.snapshot}" id="snap" aria-label="先创建快照">${ic('check', 13, 'ck')}</button><span>先创建快照${t && t.snapshot_mb ? `，约 ${t.snapshot_mb} MB` : ''}。被清掉和被覆盖的文件之后可以恢复</span></label>`}</div>${appIcon(TOOL_ICON)}</div>
     <div class="menu" id="srcm">
       <button class="mi" data-s="online"><i>${s.kind === 'online' ? '✓' : ''}</i>在线最新</button>
       <button class="mi" data-s="local"><i>${s.kind === 'local' ? '✓' : ''}</i>选择本地压缩包…</button>
@@ -116,7 +117,7 @@ async function start() {
   const r = await api.start(S.card.path, plan.totals.delete);
   if (r.error) { tell('没有开始', esc(r.error)); if (r.replan) loadPlan(); return; }
   S.phase = 'run'; cardBusy(); $('#page').classList.add('locked'); $('#srcm')?.classList.remove('show'); $('#snaprow')?.remove();
-  $('#act').outerHTML = `<div class="prog" id="prog"><div class="row"><strong id="pl">准备中</strong><span class="sp"></span><span class="small muted" id="ps" style="font-variant-numeric:tabular-nums"></span></div><div class="pbar"><b id="pb"></b></div><div class="path" id="px"></div><div class="row"><button class="btn" id="stop">停止</button><span class="small faint">请不要拔出存储卡。</span></div></div>`;
+  $('#act').outerHTML = `<div class="prog" id="prog"><div class="row"><strong id="pl">准备中</strong><span class="sp"></span><span class="small muted" id="ps" style="font-variant-numeric:tabular-nums"></span></div><div class="pbar"><b id="pb"></b></div><div class="row now"><div class="path" id="px"></div>${ETA}</div><div class="row"><button class="btn" id="stop">停止</button><span class="small faint">请不要拔出存储卡。</span></div></div>`;
   const eyebrow = $('#hero .eyebrow:not(.warn)'); if (eyebrow) eyebrow.textContent = m.doing;
   // 停下来或失败时，卡上是什么情况、怎么补救
   const hurt = t.delete ? '旧文件已经清掉一部分' : '文件已经写入一部分';
@@ -134,7 +135,7 @@ async function start() {
     danger = st.danger;
     $('#pl').textContent = `${name}（第 ${st.step + 1} 步，共 ${st.steps.length} 步）`;
     $('#pb').style.transform = `scaleX(${(st.step + st.frac) / st.steps.length})`;
-    $('#ps').textContent = st.detail; $('#px').textContent = st.path;
+    $('#ps').textContent = st.detail; $('#px').textContent = st.path; showEta(st);
     pillRun(name === STEP_CLEAN ? 'clean' : name === STEP_INSTALL || name === STEP_VERIFY || name === STEP_EXTRAS ? 'install' : 'wait');
   });
   if (state.error || state.cancelled) {
@@ -165,10 +166,9 @@ async function ejectCard(e) {
 function paintDone() {
   const h = $('#hero'), d = S.done, c = S.card;
   if ($('#ej2')) $('#ej2').hidden = true;      // 完成页有自己的大「安全弹出」
-  h.innerHTML = `${OK_MARK}
-    <h1>${MODE[d.mode].done(d.ams || c.ams || '')}</h1>
-    <p class="lead" id="dl">${d.package && d.hos ? `支持系统 ${d.hos} 及以下。` : ''}${[d.deleted ? `清掉了 ${fmt(d.deleted)} 个旧文件` : '', d.package ? `装入并校验了 ${fmt(d.installed)} 个文件` : '', d.extras && d.extras.length ? `附加功能写好了：${d.extras.map(esc).join("、")}` : ""].filter(Boolean).join('，')}${d.deleted ? '，白名单里的内容都还在' : ''}。</p>
-    <div class="row"><button class="btn pri big" id="ej">${ic('eject', 16)}安全弹出</button><button class="btn" id="tofw">接着装固件</button>${d.snapshot ? '<button class="btn" id="tosn">查看快照</button>' : ''}<span class="sp"></span><button class="btn txt" id="dback">返回</button></div>`;
+  h.innerHTML = pageHead(MODE[d.mode].done(d.ams || c.ams || ''),
+    `${d.package && d.hos ? `支持系统 ${d.hos} 及以下。` : ''}${[d.deleted ? `清掉了 ${fmt(d.deleted)} 个旧文件` : '', d.package ? `装入并校验了 ${fmt(d.installed)} 个文件` : '', d.extras && d.extras.length ? `附加功能写好了：${d.extras.map(esc).join("、")}` : ""].filter(Boolean).join('，')}${d.deleted ? '，白名单里的内容都还在' : ''}。`,
+    `<div class="row"><button class="btn pri big" id="ej" data-main>${ic('eject', 16)}安全弹出</button><button class="btn" id="tofw">接着装固件</button>${d.snapshot ? '<button class="btn" id="tosn">查看快照</button>' : ''}<button class="btn txt" id="dback">返回</button></div>`, OK_MARK);
   if (!RM) h.animate([{ opacity: 0, transform: 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 480, easing: EASE });
   $('#ej').onclick = async e => {
     const b = e.currentTarget; b.disabled = true; b.textContent = '正在弹出…';

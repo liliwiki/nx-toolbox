@@ -47,6 +47,7 @@ class Listing:
     kind: str                      # online / local
     location: str                  # 网址或本地路径
     files: list[str] = field(default_factory=list)   # 相对整合包根目录
+    sizes: dict[str, int] = field(default_factory=dict)   # 每个文件解压后多大，估剩余时间用；7z、rar 的没有
     prefix: str = ""               # 压缩包里根目录前面多套的那层文件夹
     size: int = 0                  # 压缩包大小
     remote: dict | None = None     # 在线的：读清单时服务器上这个文件的样子（identity），用来认下载好的包
@@ -175,6 +176,7 @@ def _listing_from_zip(archive: zipfile.ZipFile, listing: Listing) -> Listing:
         raise ValueError("这不是整合包：里面没有 atmosphere、bootloader 或 payload.bin")
     listing.prefix, listing.firmware = prefix, _firmware_folders(names)
     listing.files = _package_files(names, prefix, listing.firmware)
+    listing.sizes = {f: archive.getinfo(prefix + f).file_size for f in listing.files}
     by_lower = {f.lower(): f for f in listing.files}
 
     def read(rel: str, limit: int = -1) -> bytes:

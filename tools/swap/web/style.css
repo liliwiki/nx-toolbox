@@ -1,7 +1,10 @@
 /* 换包自己的样式。共用的在 ui/base.css */
-.dev .use{flex:1;min-width:120px;max-width:210px}
-.hero{display:flex;flex-direction:column;gap:14px;position:relative}
-.eyebrow{font-size:12px;font-weight:600;color:var(--link)}
+.dev{padding:12px 18px}
+.dev .who{flex:1;min-width:120px;overflow-wrap:anywhere}.dev .who strong{display:block;font-size:15px;font-weight:500}
+.dev .use{flex:0 1 190px;min-width:120px}
+.hero{position:relative}
+.eyebrow{font-size:14px;font-weight:600;color:var(--link);margin-bottom:6px}
+.sumline{margin-top:6px}
 .eyebrow.warn{color:var(--orange)}
 .ver{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .ver .old{color:var(--faint);font-weight:500}
@@ -11,24 +14,27 @@
 .src:hover{background:var(--fill-h)}
 .sumline b{font-weight:600;font-variant-numeric:tabular-nums}
 .sumline .d{color:var(--red)}.sumline .i{color:var(--link)}
-.prog{display:grid;gap:8px}
-.grp{border-top:1px solid var(--hair)}
-.grp:first-child{border-top:0}
-.grp-h{display:flex;align-items:center;gap:10px;padding:11px 14px}
+.prog{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:20px}
+.prog .row{margin-top:0}
+.prog .now{flex-wrap:nowrap}.prog .now .path{flex:1;min-width:0}
+.grp{position:relative}
+.grp:not(:first-child)::before{content:"";position:absolute;top:0;left:18px;right:18px;height:1px;background:var(--hair)}
+.grp-h{display:flex;align-items:center;gap:12px;min-height:56px;padding:9px 18px 9px 12px}
 .disc{display:grid;place-items:center;width:22px;height:22px;border-radius:6px;color:var(--faint);transition:background .2s}
 .disc:hover{background:var(--fill)}
 .disc svg{transition:transform .32s var(--ease)}
 .grp.open>.grp-h .disc svg{transform:rotate(90deg)}
 .grp-t{flex:1;min-width:0;cursor:pointer}
-.grp-t strong{font-weight:500;display:block}
-.grp-t span{font-size:12px;color:var(--muted);display:block}
+.grp-t strong{font-size:15px;font-weight:500;display:block}
+.grp-t span{font-size:13px;color:var(--muted);display:block}
 .pill{font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:color .3s}
 .pill.keep{color:var(--green)}.pill.del{color:var(--red)}.pill.swap{color:var(--link)}.pill.mix{color:var(--orange)}.pill.wait{color:var(--faint)}
 .pill.busy::before{content:"";width:11px;height:11px;border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;animation:spin .8s linear infinite}
 .grp-b{display:grid;grid-template-rows:0fr;transition:grid-template-rows .42s var(--ease)}
 .grp.open .grp-b{grid-template-rows:1fr}
 .grp-in{overflow:hidden;min-height:0}
-.sub{display:flex;align-items:center;gap:8px;padding:6px 14px 6px 46px;border-top:1px solid var(--hair);font-size:13px}
+.sub .cb{width:18px;height:18px}
+.sub{display:flex;align-items:center;gap:8px;padding:6px 18px 6px 46px;border-top:1px solid var(--hair);font-size:13px}
 .sub.fresh{animation:rise .32s var(--ease) both}
 .plain .cb,.plain .pill,.plain .why{display:none}
 .card>.sub:first-child{border-top:0}

@@ -53,6 +53,7 @@ from nxhost.detect import PROGRAMS, detect
 from nxsdk import api as sdk
 from nxsdk import license, net
 from nxsdk.api import BaseApi, Context
+from nxsdk.eta import Eta, Part
 
 VERSION = install.read_version(BASE).get("version", "0.0.0")
 TOOLS_DIR = BASE / "tools"
@@ -108,6 +109,10 @@ def render_page(page: Path) -> str:
     html = _LOCAL_REF.sub(inline, page.read_text(encoding="utf-8"))
     for mark, name in (("/*BASE_CSS*/", "base.css"), ("/*BASE_JS*/", "base.js")):
         html = html.replace(mark, (BASE / "ui" / name).read_text(encoding="utf-8"))
+    icon = page.parent / "icon.json"
+    if icon.exists():                     # 页头右边的图标，和首页用的是同一份
+        text = json.dumps(json.loads(icon.read_text(encoding="utf-8")), ensure_ascii=False)
+        html = html.replace("null/*TOOL_ICON*/", text.replace("</", "<\\/"))
     return html
 
 
@@ -157,15 +162,19 @@ class LauncherApi(BaseApi):
         if self._update["state"] == "downloading":
             return {"ok": True}
         self._update = {"state": "downloading", "frac": 0.0, "detail": "", "error": ""}
-        info = self._update_info
+        info, step = self._update_info, "下载新版"
+        self._update_eta = Eta([step])
+        self._update_eta.plan(step, [Part("download", info["size"] or 0)])
 
         def work() -> None:
             try:
                 meter = net.Meter()
 
                 def progress(done: int, total: int) -> None:
-                    self._update.update(frac=done / total if total else 0.0, detail=meter.text(done, total))
+                    self._update.update(frac=done / total if total else 0.0, detail=meter.text(done, total, left=False))
+                    self._update_eta.plan(step, [Part("download", total)] if total else None)
                 self._installer = update.download(info, progress)
+                self._update_eta.remember()
                 self._update.update(state="ready", frac=1.0)
             except Exception as exc:
                 self._update.update(state="error", error=sdk.report(exc, "下载新版"))
@@ -174,7 +183,8 @@ class LauncherApi(BaseApi):
         return {"ok": True}
 
     def update_progress(self) -> dict:
-        return dict(self._update)
+        state = dict(self._update)
+        return {**state, "eta": self._update_eta.look(0, state["frac"]) if state["state"] == "downloading" else None}
 
     def apply_update(self) -> dict:
         """关掉自己，让新版来替换文件。别的工具窗口还开着就先不动。"""

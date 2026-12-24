@@ -9,9 +9,9 @@ const POLL_CARDS_MS = 1500, POLL_STAMP_MS = 3000;   // 认卡 1.5 秒一次；�
 const STEP_CLEAN = '清理旧文件', STEP_INSTALL = '安装新文件', STEP_VERIFY = '校验', STEP_EXTRAS = '写入附加功能';
 
 /* ---------- 框架 ---------- */
-const { drawSide, nav, draw, follow } = toolShell({ state: S, api: () => api, brand: '换包', views: VIEW, pages: [
-  { id: 'update', name: '更新', title: '换包', icon: 'swap' }, { id: 'fw', name: '固件', title: '固件', icon: 'chip' },
-  { id: 'snaps', name: '快照', title: '快照', icon: 'clock' }, { id: 'extras', name: '附加功能', title: '附加功能', icon: 'box' },
+const { drawSide, nav, draw, follow } = toolShell({ state: S, api: () => api, brand: '换包', views: VIEW, look: 2, pages: [
+  { id: 'update', name: '更新', title: '换包', icon: 'swap', tint: '#34c759' }, { id: 'fw', name: '固件', title: '固件', icon: 'chip', tint: '#5e5ce6' },
+  { id: 'snaps', name: '快照', title: '快照', icon: 'clock', tint: '#ff9500' }, { id: 'extras', name: '附加功能', title: '附加功能', icon: 'box', tint: '#30b0c7' },
   { id: 'settings', name: '设置', title: '设置', icon: 'gear', bottom: true }],
   back: () => extrasBack(), onBack: () => extrasUp() });
 

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from nxsdk import api
+from nxsdk.eta import Batch
 
 SNAPSHOT_DIR = api.DATA_DIR / "snapshots"
 INDEX_FILE = SNAPSHOT_DIR / "index.json"
@@ -47,8 +48,8 @@ def _files_of(sd_root: str, items: list[tuple[str, bool]]):
                 yield os.path.relpath(os.path.join(folder, name), sd_root)
 
 
-def create(sd_root: str, title: str, items: list[tuple[str, bool]], progress, check) -> dict | None:
-    """items 是 (相对路径, 是否文件夹)。没有可备份的文件时返回 None。"""
+def create(sd_root: str, title: str, items: list[tuple[str, bool]], progress, check, plan=lambda amount: None) -> dict | None:
+    """items 是 (相对路径, 是否文件夹)。没有可备份的文件时返回 None。plan(总量) 在数清楚有多少之后调一次。"""
     # 一个文件可能既在要清掉的文件夹里、又在要覆盖的列表里
     files = list({os.path.normcase(os.path.normpath(f)): f for f in _files_of(sd_root, items)}.values())
     if not files:
@@ -57,13 +58,15 @@ def create(sd_root: str, title: str, items: list[tuple[str, bool]], progress, ch
     target = SNAPSHOT_DIR / snapshot_id
     size = 0
     try:
+        batch = Batch([os.path.getsize(os.path.join(sd_root, rel)) for rel in files])
+        plan(batch.total)
         for index, rel in enumerate(files, 1):
             check()
             dest = target / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(os.path.join(sd_root, rel), dest)
             size += dest.stat().st_size
-            progress(index / len(files), f"{index} / {len(files)}", rel)
+            progress(batch.frac(index), f"{index} / {len(files)}", rel)
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise
@@ -76,18 +79,20 @@ def create(sd_root: str, title: str, items: list[tuple[str, bool]], progress, ch
     return meta
 
 
-def restore(snapshot_id: str, sd_root: str, progress, check) -> int:
+def restore(snapshot_id: str, sd_root: str, progress, check, plan=lambda amount: None) -> int:
     source = SNAPSHOT_DIR / snapshot_id
     files = [p for p in source.rglob("*") if p.is_file()]
     if not files:
         raise OSError("这个快照里没有文件")
+    batch = Batch([p.stat().st_size for p in files])
+    plan(batch.total)
     for index, path in enumerate(files, 1):
         check()
         rel = path.relative_to(source)
         dest = Path(sd_root) / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
-        progress(index / len(files), f"{index} / {len(files)}", str(rel))
+        progress(batch.frac(index), f"{index} / {len(files)}", str(rel))
     return len(files)
 
 

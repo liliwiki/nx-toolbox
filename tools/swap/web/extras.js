@@ -7,6 +7,7 @@
 
 const DOWNLOADS = '额外功能下载', APPS = '应用管理', ENTRIES = 'entries', STORE = '软件商店';
 const GROUP_ICONS = { 大气层设置: 'chip', [DOWNLOADS]: 'box', [APPS]: 'list', 游戏和相册: 'grid', [STORE]: 'grid' };
+const TINTS = { chip: '#5e5ce6', box: '#30b0c7', list: '#8e8e93', grid: '#0a84ff' };
 S.exPath = [];
 S.exDraft = {};       // 滑块页里拖过、还没写进卡的值：id → 值
 S.store = null;       // 软件商店：{ apps, loading, error, q, busyName }
@@ -22,7 +23,7 @@ VIEW.extras = pg => {
   const [group, sub] = S.exPath;
   const title = sub || group || '附加功能';
   const lead = sub ? '' : group ? '' : '和整合包里的菜单一样分类。改设置会直接写进存储卡，重启主机后生效；以后换包也会自动改回你的设置。';
-  pg.innerHTML = `<div><h2>${esc(title)}</h2>${lead ? `<p class="lead">${lead}</p>` : ''}</div>
+  pg.innerHTML = `${pageHead(esc(title), lead, '', '')}
     ${group ? '' : '<div class="row"><span class="small muted" id="ext"></span><span class="sp"></span><button class="btn txt" id="exf">换包后恢复默认</button><button class="btn txt" id="exr">刷新</button></div>'}
     <div id="exl" style="display:flex;flex-direction:column;gap:20px"></div><p class="small muted" id="exn" style="margin:0 4px"></p>`;
   if (!group) { $('#exr').onclick = () => loadExtras(true); $('#exf').onclick = forgetTweaks; }
@@ -58,7 +59,7 @@ function exRow(it, i) {
 
 /* 进下一层的一行：名字、一句概况、箭头 */
 function exLink(name, line, path, icon) {
-  return `<button class="pick exgo" data-go="${esc(JSON.stringify(path))}">${icon ? `<span class="gi">${ic(icon)}</span>` : ''}<div style="flex:1"><strong style="font-weight:500">${esc(name)}</strong><div class="small muted">${esc(line)}</div></div>${ic('chev', 16, 'faint')}</button>`;
+  return `<button class="pick exgo" data-go="${esc(JSON.stringify(path))}">${icon ? tile(icon, TINTS[icon] || '#8e8e93') : ''}<div style="flex:1"><strong style="font-weight:500">${esc(name)}</strong><div class="small muted">${esc(line)}</div></div>${ic('chev', 16, 'faint')}</button>`;
 }
 
 function groupLine(g) {
@@ -269,7 +270,7 @@ async function installExtras() {
   cardBusy(); x.installing = true; paintExtras();
   const state = await follow(st => {
     const go = $('#exi'), pct = Math.round((st.step + st.frac) / st.steps.length * 100);
-    if (go) { go.textContent = `${pct}% · ${st.steps[st.step] || ''}`; go.disabled = true; }
+    if (go) { go.textContent = [`${pct}%`, st.steps[st.step] || '', etaText(st, true)].filter(Boolean).join(' · '); go.disabled = true; }
   });
   x.installing = false; paintExtras(); const go = $('#exi'); if (go) go.textContent = '装进存储卡';
   refreshCard();
@@ -379,7 +380,7 @@ function paintStore(list) {
   const busy = exBusy(), updates = (s.apps || []).filter(a => a.update).length;
   list.innerHTML =
     `<p class="small muted" style="margin:0 4px">Switch 软件商店里的软件和插件。${S.card ? '点「安装」装进存储卡，装过的可以「更新」或「删除」，点一行看截图和介绍。' : '先在「更新」里连接存储卡，才能安装。'}${S.card && S.opts.snapshot ? '被覆盖或删掉的文件会先存进快照。' : ''}</p>
-     <div class="row" style="margin:0 4px"><input class="inp" id="stq" placeholder="搜索名字、作者" value="${esc(s.q || '')}" style="flex:1" autocomplete="off"><button class="btn txt" id="strr" ${busy ? 'disabled' : ''}>刷新</button></div>
+     <div class="row" style="margin:0 4px">${searchBox('stq', '搜索名字、作者', s.q || '')}<button class="btn txt" id="strr" ${busy ? 'disabled' : ''}>刷新</button></div>
      ${storeTabs()}
      ${s.scanning ? '<p class="small muted" style="margin:0 4px">正在核对卡上已装的软件…</p>' : ''}
      ${updates ? `<div class="row" style="margin:0 4px -8px"><span class="small muted" style="flex:1">${updates} 个可更新</span><button class="btn pri" id="stall" ${S.card && !busy ? '' : 'disabled'}>全部更新</button></div>` : ''}
@@ -412,7 +413,7 @@ async function runStore(name) {
   cardBusy(); S.store.busyName = name; S.store.busyAct = '装'; paintStore($('#exl'));
   const state = await follow(st => {
     const b = [...document.querySelectorAll('.stin')].find(x => x.dataset.n === name);
-    if (b) { const pct = Math.round((st.step + st.frac) / st.steps.length * 100); b.textContent = `${pct}% · ${st.steps[st.step] || ''}`; b.disabled = true; }
+    if (b) { const pct = Math.round((st.step + st.frac) / st.steps.length * 100); b.textContent = [`${pct}%`, st.steps[st.step] || '', etaText(st, true)].filter(Boolean).join(' · '); b.disabled = true; }
   });
   S.store.busyName = null; S.store.busyAct = null; refreshCard();
   return state;
@@ -424,7 +425,7 @@ async function runStoreRemove(name) {
   cardBusy(); S.store.busyName = name; S.store.busyAct = '删'; paintStore($('#exl'));
   const state = await follow(st => {
     const b = [...document.querySelectorAll('.strm')].find(x => x.dataset.n === name);
-    if (b) { b.textContent = `${st.steps[st.step] || '删除中'}…`; b.disabled = true; }
+    if (b) { b.textContent = [`${st.steps[st.step] || '删除中'}…`, etaText(st, true)].filter(Boolean).join(' · '); b.disabled = true; }
   });
   S.store.busyName = null; S.store.busyAct = null; refreshCard();
   return state;

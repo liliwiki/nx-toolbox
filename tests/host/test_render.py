@@ -22,6 +22,14 @@ class RenderTest(unittest.TestCase):
                 for name in names:
                     self.assertIn(name, html)
 
+    def test_the_tool_icon_is_filled_in(self):
+        for tool in ("swap",):
+            with self.subTest(tool=tool):
+                html = host.render_page(host.TOOLS_DIR / tool / "index.html")
+                self.assertNotIn("/*TOOL_ICON*/", html)
+                self.assertIn('const TOOL_ICON = {"from"', html)
+        self.assertIn("const TOOL_ICON = null", host.render_page(host.BASE / "launcher" / "index.html"))
+
     def test_only_files_inside_the_page_folder(self):
         folder = support.temp_dir(self, "nxrender_")
         (folder / "a.js").write_text("const s = '</script>';", encoding="utf-8")

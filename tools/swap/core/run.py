@@ -24,9 +24,11 @@ from core.plan import (F_COPY, F_DOWNLOAD, F_EXTRACT, R_RESTORE, S_CLEAN, S_DOWN
 from core.rules import NO_SNAPSHOT
 from nxsdk import api, net, store_decrypt
 from nxsdk.api import Cancelled, Job
+from nxsdk.eta import FILE_COST, Batch, Part
 
 CRC_BLOCK = 1024 * 1024
 FIRMWARE_SEARCH_DEPTH = 3
+DECRYPT_SPEED = 50 * 1024 * 1024        # 解密每秒大约多少字节：中途不报进度，只用来估剩余时间
 
 
 def _inside(sd_root: str, rel: str) -> str:
@@ -101,16 +103,29 @@ def _files_under(root: str) -> list[str]:
             for folder, _, names in os.walk(root) for name in names]
 
 
-def _get_archive(job: Job, url: str | None, local: str | None, reuse: str | None, step: str, name: str) -> str:
-    """要解压的压缩包：本地的直接用；在线的用已经下载好的，没有就下载。"""
+def _snapshot(job: Job, sd_root: str, title: str, items: list[tuple[str, bool]]) -> dict | None:
+    return snapshots.create(sd_root, title, items, job.progress, job.check, lambda amount: job.plan(S_SNAPSHOT, [Part("snapshot", amount)]))
+
+
+def _get_archive(job: Job, url: str | None, local: str | None, reuse: str | None, step: str, name: str, sized=lambda total: None) -> str:
+    """要解压的压缩包：本地的直接用；在线的用已经下载好的，没有就下载。sized(总字节) 在知道有多大之后调，用来估后面的步骤。"""
     if not url:
         return local
     if reuse:
         return reuse
+    job.plan(step, [Part("download")])          # 多大要连上服务器才知道
     job.step(step)
-    meter = net.Meter()
-    return source.fetch(url, name, lambda done, total: job.progress(
-        done / total if total else 0, meter.text(done, total)), job.check)
+    meter, known = net.Meter(), None
+
+    def show(done: int, total: int) -> None:
+        nonlocal known
+        if total != known:
+            known = total
+            job.plan(step, [Part("download", total)] if total else None)
+            sized(total)
+        job.progress(done / total if total else 0, meter.text(done, total, left=False))
+
+    return source.fetch(url, name, show, job.check)
 
 
 def _extract(job: Job, archive: str, dest: str, url: str | None, check_result) -> None:
@@ -176,16 +191,18 @@ class _ZipFiles:
 
 
 def _write(files, rel: str, dest: str, check, done=None) -> None:
-    """一块一块地写进卡，停止时不用等一个大文件写完。done(字节数) 报进度。"""
+    """一块一块地写进卡，停止时不用等一个大文件写完。done(这个文件写了多少字节) 报进度。"""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     if os.path.exists(dest) and not os.access(dest, os.W_OK):
         os.chmod(dest, stat.S_IWRITE)
+    got = 0
     with files.open(rel) as fin, open(dest, "wb") as fout:
         while block := fin.read(CRC_BLOCK):
             check()
             fout.write(block)
+            got += len(block)
             if done:
-                done(len(block))
+                done(got)
 
 
 def _open_zip(path: str, prefix: str, url: str | None) -> _ZipFiles:
@@ -206,6 +223,31 @@ def _broken(url: str | None, what: str):
 
 # ---- 更新整合包 ----
 
+def _plan_update(job: Job, plan: Plan) -> None:
+    """开始前把每一步要做多少事说清楚，用来估剩余时间。真正做到那一步时再按数清楚的说一次。"""
+    listing, sizes = plan.listing, plan.listing.sizes if plan.listing else {}
+    saved = [n for n in plan.deletes if n.verdict.group not in NO_SNAPSHOT]
+    amount = sum(n.size + n.files * FILE_COST for n in saved)
+    if listing:
+        job.plan(S_EXTRACT, [Part("unpack", listing.size)])
+        if sizes:                               # 7z、rar 的要解压出来才知道
+            batch = Batch(sizes.get(f, 0) for f in plan.installs)
+            _plan_install(job, batch)
+            if plan.mode != "install":          # 卡上有大气层：当作要装的文件卡上都有，会被覆盖
+                amount += batch.total
+    if not listing or sizes:
+        job.plan(S_SNAPSHOT, [Part("snapshot", amount)])
+    job.plan(S_CLEAN, [Part("clean", plan.delete_files)])
+    if not (plan.picks.actions or plan.picks.restore):    # 只改设置，很快；要下载的事先不知道多大，不估
+        job.plan(S_EXTRAS_DOWNLOAD, [Part("fixed", seconds=2)])
+        job.plan(S_EXTRAS_INSTALL, [Part("fixed", seconds=2)])
+
+
+def _plan_install(job: Job, batch: Batch) -> None:
+    job.plan(S_INSTALL, [Part("install", batch.total)])
+    job.plan(S_VERIFY, [Part("verify", batch.total)])
+
+
 def update(job: Job, plan: Plan) -> dict:
     sd_root, listing, deletes = plan.card_path, plan.listing, plan.deletes
     unsafe = [n.path for n in deletes if not plan.ruleset.may_delete(n.path)]
@@ -215,6 +257,7 @@ def update(job: Job, plan: Plan) -> dict:
     work_dir = source.work_dir() if listing else None
     scratch = None                      # 附加功能的临时文件
     files = None
+    _plan_update(job, plan)
     try:
         installs: list[str] = []
         if listing:
@@ -240,6 +283,8 @@ def update(job: Job, plan: Plan) -> dict:
                 out = os.path.join(work_dir, "package")
                 files = _FolderFiles(os.path.join(out, listing.prefix.replace("/", os.sep)) if listing.prefix else out)
                 _extract(job, archive, out, url, pick)
+            batch = Batch(files.size(f) for f in installs)
+            _plan_install(job, batch)
 
         done: list[str] = []
         more: ultra.Result | None = None
@@ -249,6 +294,7 @@ def update(job: Job, plan: Plan) -> dict:
             scratch = source.work_dir()
             base = ultra.Base(sd_root, [n.path.replace("\\", "/") for n in deletes], (files, installs) if listing else None)
             done, more = _prepare(job, base, plan.picks, plan.texts, plan.env, scratch, sd_root)
+            job.plan(S_EXTRAS_INSTALL, [Part("install", _writes(more).total)])
 
         snapshot_meta = None
         if plan.snapshot:
@@ -258,7 +304,7 @@ def update(job: Job, plan: Plan) -> dict:
                           [(f, False) for f in installs if os.path.isfile(os.path.join(sd_root, f))]
                           + _touched(sd_root, more)
                           + [(n.path.replace("\\", "/"), n.is_dir) for n in deletes if n.verdict.group not in NO_SNAPSHOT]}.values())
-            snapshot_meta = snapshots.create(sd_root, plan.snapshot_title, items, job.progress, job.check)
+            snapshot_meta = _snapshot(job, sd_root, plan.snapshot_title, items)
 
         deleted = 0
         if deletes:
@@ -276,15 +322,16 @@ def update(job: Job, plan: Plan) -> dict:
                 job.step(S_INSTALL, danger=True)
                 for index, rel in enumerate(installs, 1):
                     job.check()
-                    _write(files, rel, _inside(sd_root, rel), job.check)
-                    job.progress(index / len(installs), f"{index} / {len(installs)}", rel)
+                    _write(files, rel, _inside(sd_root, rel), job.check,
+                           lambda got: job.progress(batch.frac(index - 1, got), f"{index - 1} / {len(installs)}", rel))
+                    job.progress(batch.frac(index), f"{index} / {len(installs)}", rel)
 
                 job.step(S_VERIFY)
                 for index, rel in enumerate(installs, 1):
                     job.check()
                     if not files.same(rel, os.path.join(sd_root, rel)):
                         raise OSError(f"校验失败：{rel} 写到存储卡上的内容和整合包不一致，请检查存储卡后重试")
-                    job.progress(index / len(installs), f"{index} / {len(installs)}", rel)
+                    job.progress(batch.frac(index), f"{index} / {len(installs)}", rel)
             except zipfile.BadZipFile:
                 raise _broken(url, "整合包") from None
 
@@ -323,7 +370,7 @@ def _prepare(job: Job, base: ultra.Base, picks: extras.Picks, texts: dict, env: 
             path = source.lookup(url, source.remote_identity(url)) or source.fetch(
                 url, os.path.basename(url.split("?", 1)[0]) or "extra.bin",
                 lambda got, total: job.progress((state["index"] + (got / total if total else 0)) / state["total"],
-                                                meter.text(got, total), state["title"]), job.check)
+                                                meter.text(got, total).replace("剩余", "这个文件剩余"), state["title"]), job.check)
         except Cancelled:
             raise
         except Exception as exc:
@@ -367,13 +414,16 @@ def extras_only(job: Job, sd_root: str, picks: extras.Picks, texts: dict, env: d
                 title: str = "安装下载内容") -> dict:
     """「附加功能」页上直接写进卡：不动整合包，也不清理卡上别的东西。"""
     scratch = source.work_dir()
+    if not picks.actions:                       # 只改设置，很快；要下载的事先不知道多大，不估
+        job.plan(S_EXTRAS_DOWNLOAD, [Part("fixed", seconds=2)])
     try:
         job.step(S_EXTRAS_DOWNLOAD)
         done, result = _prepare(job, ultra.Base(sd_root), picks, texts, env, scratch)
+        job.plan(S_EXTRAS_INSTALL, [Part("install", _writes(result).total)])
         meta = None
         if snapshot and result.writes + result.removes:
             job.step(S_SNAPSHOT)
-            meta = snapshots.create(sd_root, title, _touched(sd_root, result), job.progress, job.check)
+            meta = _snapshot(job, sd_root, title, _touched(sd_root, result))
         job.step(S_EXTRAS_INSTALL, danger=True)
         _install_extras(job, sd_root, result)
         return {"extras": done, "files": len(result.writes), "snapshot": meta}
@@ -381,8 +431,12 @@ def extras_only(job: Job, sd_root: str, picks: extras.Picks, texts: dict, env: d
         source.remove_work_dir(scratch)
 
 
+def _writes(result: ultra.Result) -> Batch:
+    return Batch(w.size for w in result.writes)
+
+
 def _install_extras(job: Job, sd_root: str, result: ultra.Result) -> None:
-    total = len(result.writes) or 1
+    total, batch = len(result.writes) or 1, _writes(result)
     for rel in result.removes:
         job.check()
         _force_remove(_inside(sd_root, rel))
@@ -407,7 +461,7 @@ def _install_extras(job: Job, sd_root: str, result: ultra.Result) -> None:
                         fout.write(block)
             if w.path and os.path.getsize(dest) != w.size:
                 raise OSError(f"校验失败：{w.rel} 写到存储卡上的大小不对，请检查存储卡后重试")
-            job.progress(count / total, f"{count} / {total}", w.rel)
+            job.progress(batch.frac(count), f"{count} / {total}", w.rel)
     except zipfile.BadZipFile:
         for url in result.urls:
             source.drop(url)
@@ -448,7 +502,13 @@ def firmware(job: Job, sd_root: str, item: dict, reuse: str | None = None) -> di
     文件夹是这次新建的：停止或失败时整个删掉，卡上不留装了一半的固件。
     卡上本来就有同名文件夹：没法还原，返回前标记 danger，页面上提醒用户别用它安装。"""
     url = item.get("url")
-    archive = _get_archive(job, url, item.get("path"), reuse, F_DOWNLOAD, os.path.basename(item.get("file") or "firmware.zip"))
+
+    def sized(total: int) -> None:              # 固件是加密的，压不小：先当解压后和压缩包一样大
+        job.plan(F_EXTRACT, [Part("unpack", total)])
+        job.plan(F_COPY, [Part("install", total)])
+
+    archive = _get_archive(job, url, item.get("path"), reuse, F_DOWNLOAD, os.path.basename(item.get("file") or "firmware.zip"), sized)
+    sized(os.path.getsize(archive))
     work_dir = source.work_dir()
     files = None
     try:
@@ -477,27 +537,20 @@ def firmware(job: Job, sd_root: str, item: dict, reuse: str | None = None) -> di
         name = item["name"]
         target = _inside(sd_root, name)
         fresh = not os.path.exists(target)
-        job.step(F_COPY, danger=not fresh)
         todo = files.files()
-        count = len(todo) or 1
-        state = {"index": 0, "size": 0, "got": 0}
+        batch = Batch(files.size(f) for f in todo)
+        job.plan(F_COPY, [Part("install", batch.total)])
+        job.step(F_COPY, danger=not fresh)
 
-        def show(rel: str) -> None:
-            """按文件数报进度（下载才按 MB）；进度条在一个大文件里也跟着走。"""
-            part = min(state["got"] / state["size"], 1.0) if state["size"] else 0.0
-            job.progress((state["index"] + part) / count, f"{state['index']} / {len(todo)} 个文件", rel)
-
-        def done(size: int) -> None:
-            state["got"] += size
-            show(todo[state["index"]])
+        def show(index: int, rel: str, got: int = 0) -> None:
+            """显示的是文件数（下载才按 MB）；进度条在一个大文件里也跟着走。"""
+            job.progress(batch.frac(index, got), f"{index} / {len(todo)} 个文件", rel)
 
         try:
             for index, rel in enumerate(todo):
-                state.update(index=index, size=files.size(rel), got=0)
-                show(rel)
-                _write(files, rel, os.path.join(target, rel), job.check, done)
-            state.update(index=len(todo), size=0, got=0)
-            show("")
+                show(index, rel)
+                _write(files, rel, os.path.join(target, rel), job.check, lambda got: show(index, rel, got))
+            show(len(todo), "")
         except BaseException as exc:
             if fresh:
                 shutil.rmtree(target, ignore_errors=True)
@@ -523,7 +576,14 @@ def store_app(job: Job, sd_root: str, pkg: dict, snapshot: bool = True) -> dict:
     title = pkg.get("title") or name
     url = store.zip_url(name)
     was = name in store.installed(sd_root)
-    enc = _get_archive(job, url, None, None, S_STORE_DOWNLOAD, f"{name}.zip")
+
+    def sized(total: int) -> None:              # 装进卡多大要解开才知道，先当和包差不多大
+        job.plan(S_STORE_DECRYPT, [Part("fixed", seconds=1 + total / DECRYPT_SPEED)])
+        job.plan(S_SNAPSHOT, [Part("snapshot", total)] if was else [])
+        job.plan(S_STORE_INSTALL, [Part("install", total)])
+
+    enc = _get_archive(job, url, None, None, S_STORE_DOWNLOAD, f"{name}.zip", sized)
+    sized(os.path.getsize(enc))
     work_dir = source.work_dir()
     dec = os.path.join(work_dir, f"{name}.zip")
     files = None
@@ -571,12 +631,14 @@ def store_app(job: Job, sd_root: str, pkg: dict, snapshot: bool = True) -> dict:
         old_owned = {rel for flag, rel in store.record_entries(sd_root, name) if flag in store.OVERWRITE}
         stale = [p for p in old_owned if p not in owned]
 
+        batch = Batch(files.size(entry) for _, entry in todo)
+        job.plan(S_STORE_INSTALL, [Part("install", batch.total)])
         meta = None
         if snapshot:
             job.step(S_SNAPSHOT)
             touched = [(p, False) for p in [r for r, _ in todo] + stale if os.path.isfile(_inside(sd_root, p))]
             if touched:
-                meta = snapshots.create(sd_root, f"{'更新' if was else '安装'} {title}", touched, job.progress, job.check)
+                meta = _snapshot(job, sd_root, f"{'更新' if was else '安装'} {title}", touched)
 
         try:
             job.step(S_STORE_INSTALL, danger=True)
@@ -584,10 +646,11 @@ def store_app(job: Job, sd_root: str, pkg: dict, snapshot: bool = True) -> dict:
             for index, (rel, entry) in enumerate(todo, 1):
                 job.check()
                 dest = _inside(sd_root, rel)
-                _write(files, entry, dest, job.check)
+                _write(files, entry, dest, job.check,
+                       lambda got: job.progress(batch.frac(index - 1, got), f"{index - 1} / {total}", rel))
                 if os.path.getsize(dest) != files.size(entry):
                     raise OSError(f"校验失败：{rel} 写到存储卡上的大小不对，请检查存储卡后重试")
-                job.progress(index / total, f"{index} / {total}", rel)
+                job.progress(batch.frac(index), f"{index} / {total}", rel)
         except zipfile.BadZipFile:
             raise _broken(url, "商店软件") from None
 
@@ -637,6 +700,7 @@ def store_app(job: Job, sd_root: str, pkg: dict, snapshot: bool = True) -> dict:
 
 class _NullJob:
     """核对已装时下载/解密用：不报进度、不响应停止。"""
+    def plan(self, *a, **k): pass
     def step(self, *a, **k): pass
     def progress(self, *a, **k): pass
     def check(self): pass
@@ -706,13 +770,14 @@ def store_remove(job: Job, sd_root: str, name: str, snapshot: bool = True) -> di
     except (OSError, ValueError):
         pass
     victims = [rel for flag, rel in store.record_entries(sd_root, name) if flag in store.UNINSTALL]
+    job.plan(S_STORE_REMOVE, [Part("clean", len(victims))])
 
     meta = None
     if snapshot:
         job.step(S_SNAPSHOT)
         touched = [(p, False) for p in victims if os.path.isfile(_inside(sd_root, p))]
         if touched:
-            meta = snapshots.create(sd_root, f"删除 {title}", touched, job.progress, job.check)
+            meta = _snapshot(job, sd_root, f"删除 {title}", touched)
 
     job.step(S_STORE_REMOVE, danger=True)
     removed = 0
@@ -732,5 +797,6 @@ def store_remove(job: Job, sd_root: str, name: str, snapshot: bool = True) -> di
 # ---- 快照 ----
 
 def restore(job: Job, snapshot_id: str, sd_root: str) -> dict:
+    job.plan(R_RESTORE, [Part("install")])
     job.step(R_RESTORE, danger=True)
-    return {"files": snapshots.restore(snapshot_id, sd_root, job.progress, job.check)}
+    return {"files": snapshots.restore(snapshot_id, sd_root, job.progress, job.check, lambda amount: job.plan(R_RESTORE, [Part("install", amount)]))}

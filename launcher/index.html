@@ -344,7 +344,7 @@ function showUpdate(info) {
           el.querySelector('#up-bar').style.transform = `scaleX(${st.frac})`;
           if (st.state === 'error') { fail(st.error); return; }
           if (st.state === 'ready') break;
-          text().textContent = `正在下载 ${st.detail}`;
+          text().textContent = [`正在下载 ${st.detail}`, etaText(st)].filter(Boolean).join(' · ');
           await sleep(UPDATE_POLL_MS);
         }
         text().textContent = '已经准备好。重启后生效，打开着的工具窗口需要先关掉。';

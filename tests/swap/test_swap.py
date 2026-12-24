@@ -87,6 +87,7 @@ def build_card(root: Path) -> None:
         "emuMMC/RAW1/raw_based": b"\0\0\0\0",
         "Nintendo/Contents/registered/a.nca": "nca",
         "switch/prod.keys": "keys",
+        "switch/prod_emummc.keys": "keys",
         "games/Zelda.xci": "xci",
         "games/readme.txt": "readme",
         "Mario.nsp": nsp(["a.nca", "abc.tik", "abc.cert"]),
@@ -138,7 +139,7 @@ EXPECTED = {
     "config/sys-clk": DEL,                                             # 卡上的黑名单
     "config/ftpsrv": DEL,                                              # 用它的插件不在了
     "emuMMC": KEEP, "Nintendo": KEEP,
-    "switch/prod.keys": KEEP,
+    "switch/prod.keys": KEEP, "switch/prod_emummc.keys": KEEP,
     "games/Zelda.xci": KEEP, "games/readme.txt": DEL,                  # 普通文件夹里的游戏留下，别的清
     "Mario.nsp": KEEP,                                                 # 带门票的 nsp 是游戏
     "front.nsp": DEL,                                                  # 不带门票的是插件前端
@@ -899,6 +900,67 @@ class DownloadCacheTest(unittest.TestCase):
         self.assertIsNone(state["error"], state)
         self.assertEqual(self.server.gets, 1, "再装一次也不下载")
         self.assertEqual((self.root / "bootloader/hekate_ipl.ini").read_text(encoding="utf-8"), "[new]")
+
+    def test_every_step_says_how_much_work_it_is(self):
+        """每一步都要记下有多少事，不然估不出剩余时间；进度只往前走。"""
+        write(self.root, "atmosphere/package3", b"PK31" + bytes(60))
+        write(self.root, "ceshi/notes.txt", "notes")
+        self.use_online()
+        seen, real = [], run.Job.progress
+
+        def record(job, frac, *args, **kwargs):
+            seen.append((job.snapshot()["step"], frac))
+            real(job, frac, *args, **kwargs)
+
+        with mock.patch.object(run.Job, "progress", autospec=True, side_effect=record):
+            started, state = self.run_once()
+        self.assertIsNone(state["error"], state)
+        self.assertGreater(len(started["steps"]), 3)
+        work = api._job._eta.work
+        for step in started["steps"]:
+            with self.subTest(step=step):
+                self.assertTrue(work.get(step), "这一步没说有多少事")
+                self.assertTrue(all(p.size or p.seconds for p in work[step]))
+        self.assertEqual(seen, sorted(seen))
+
+    def test_time_left_on_a_slow_card(self):
+        """写卡和读回校验都放慢（读比写快一倍），看装的时候说的剩余时间和真的差多少。"""
+        archive = self.web / "package.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("atmosphere/package3", b"PK31" + bytes(60))
+            for n in range(60):
+                z.writestr(f"switch/a/{n}.bin", bytes(1024))
+            z.writestr("switch/a/big.bin", bytes(20 * 1024 * 1024))
+        api._listing = source.list_local(str(archive))
+        slow, real, crc, said = 5 * 1024 * 1024, run._write, run._crc, []       # 每秒 5 MB，每个文件另外 50 毫秒
+
+        def write_slowly(files, rel, dest, check, done=None):
+            time.sleep(0.05)
+            before = 0
+
+            def tick(got):
+                nonlocal before
+                time.sleep((got - before) / slow)
+                before = got
+                if done:
+                    done(got)
+            real(files, rel, dest, check, tick)
+
+        def read_slowly(path):
+            time.sleep(0.025 + os.path.getsize(path) / slow / 2)
+            return crc(path)
+
+        with mock.patch.object(run, "_write", side_effect=write_slowly), mock.patch.object(run, "_crc", side_effect=read_slowly):
+            self.assertTrue(api.start(self.card, api.plan(self.card)["totals"]["delete"]).get("ok"))
+            while (state := api.progress())["running"]:
+                said.append((time.monotonic(), state["eta"]))
+                time.sleep(0.1)
+        self.assertIsNone(state["error"], state)
+        end, numbers = time.monotonic(), [(at, e["left"]) for at, e in said if e["left"] is not None]
+        self.assertEqual(said[0][1]["state"], "estimating")
+        self.assertTrue(numbers, "量够几秒以后要有数")
+        for at, left in numbers:
+            self.assertLess(abs(left - (end - at)), 4)
 
     def test_changed_on_server_downloads_again(self):
         self.use_online()

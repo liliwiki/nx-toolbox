@@ -92,6 +92,10 @@ def build_app() -> None:
     extra = ["--add-binary", f"{dll}{os.pathsep}nxsdk"] if dll.is_file() else []
     if not extra:
         print("警告：没有 nxsdk/_sphdec.dll，打出来的包不能解密商店软件（先跑 native/sphdec/build.sh）")
+    # 放到存储卡上的提取程序（收费工具用），公开仓库里没有
+    payload = ROOT / "nxsdk" / "payload"
+    if payload.is_dir():
+        extra += ["--add-data", f"{payload}{os.pathsep}nxsdk/payload"]
     pyinstaller("--onedir", "--name", "NXToolbox", "--icon", str(ICON), "--distpath", str(ROOT / "dist"),
                 "--version-file", str(version_file("NXToolbox", "NS 工具箱")),
                 "--exclude-module", "tkinter", "--collect-submodules", "nxhost", "--collect-submodules", "nxsdk",

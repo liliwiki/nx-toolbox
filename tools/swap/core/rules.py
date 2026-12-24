@@ -61,7 +61,7 @@ GROUP_DEFAULTS = {g["id"]: g["kind"] != "clear" for g in GROUPS}
 # 内置白名单里每条路径属于哪个类别；没列出的归 misc
 _WHITE_GROUP = {
     "atmosphere/contents": "cheats", "config/nx-mod-manager": "cheats", "mods2": "cheats",
-    "atmosphere/automatic_backups": "keys", "switch/prod.keys": "keys",
+    "atmosphere/automatic_backups": "keys", "switch/prod.keys": "keys", "switch/prod_emummc.keys": "keys",
     "atmosphere/saves": "saves",
     "config/jksv": "saves", "switch/jksv": "saves", "jksv": "saves", "autoback": "saves", "switch/autobackup-manager": "saves",
     "switch/jksv.nro": "saves", "switch/.overlays/ftpautoback.ovl": "saves",

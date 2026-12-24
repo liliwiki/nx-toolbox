@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-24
+
+### Added
+
+- Saves tool: gets game saves out of a console whose system no longer starts. It reads an emuMMC on the card (partition or file based), the console's eMMC opened by hekate's USB tools, or a hekate eMMC backup (`rawnand.bin`), finds the console's `prod.keys` on its own, and lists every save with the game's name in Simplified Chinese and the user's name. Part of the Chinese names come from Jhmily's switch-zh-title-db, used with permission. The chosen saves are unpacked into `<game name> [TID]/<user>` folders, ready to copy back with DBI. Everything is read-only; saves that cannot be unpacked are kept as the original files.
+- Activation for every tool except package swap, which stays free. One purchase activates two computers and works offline afterwards; a temporary code gives one tool (card migration, saves or flashing) one use. A flash that was interrupted and finished later is still the same use.
+- Without activation: three beautify writes and the saves of one game. Card migration and flashing can check and prepare everything, but writing needs a purchase or a code. Only successful runs count, restoring never does. The count is kept on the activation server, so starting one needs a network connection.
+- Time left next to every progress bar: package swap, firmware, snapshots, add-ons, app store, layout download, taking out saves and the toolbox's own update now show it the way card migration does. It covers the whole job when the size of every step is known, only the current step when it is not, and says so when a step cannot be estimated. The numbers come from speeds measured during the job; speeds from the last job fill in for steps that have not started.
+- Flash tool, step by step: it waits for the console's card, puts its extraction program on it, and once "prepare for Flash" has been chosen in it (touch, controller or buttons) copies the keys, the blank certificate and the BOOT0/1 and system backup to the computer and verifies them. The new BOOT0/1 go onto the card in the same connection, and running the program once more connects the eMMC, which is then checked automatically. Writing still needs the final confirmation. A backup folder can be chosen by hand as before.
+- Saves tool without keys: when neither the card nor the computer has keys that open the chosen system, it puts NX_Extract on the console's card by itself, says what to tap on the console, and opens the saves as soon as the card (or, for the internal storage, the eMMC) is connected again. Picking a prod.keys file still works.
+- Card migration without keys: a button puts NX_Extract on the old card, so the emuMMC can be copied without its empty space. It stays optional; without keys everything is copied as before.
+- Saves and card migration also read `switch/prod_emummc.keys`, and package swap keeps that file.
+
+### Changed
+
+- Every tool has the same look: a floating sidebar, and the main button of a page in the same place.
+- Progress of steps that copy many files follows their size instead of their number.
+- 0.4.1 was withdrawn; its fixes are part of the repackaged 0.4.0 and of this release.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
@@ -126,6 +145,7 @@ A rewrite.
 - Separate English and Simplified Chinese project documentation.
 - Contribution guidelines, security policy, Issue templates, and Pull Request template.
 
+[0.5.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.5.0
 [0.4.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.4.0
 [0.3.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.3.0
 [0.2.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.2.0
