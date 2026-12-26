@@ -6,6 +6,8 @@
   3. 在白名单里的，保留
 其余的一律清除，然后装上新的整合包。
 
+白名单以外还有两样按内容认，也保留：switch 里的移植游戏（见 ports.py），卡根目录自己建的 ROM 文件夹（见 _rom_folder）。
+
 不是可移动存储卡（电脑硬盘、移动硬盘、卡里的子文件夹）时，"其余一律清除"不生效：
 只在大气层自己的文件夹里清黑名单和你手动标记的，别的一概不动，整合包里的文件照常覆盖。
 """
@@ -17,8 +19,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from core import patches
-from core.needs import CONTENTS, REASONS, Needs, emummc_dirs
+from core import patches, ports
+from core.needs import CONTENTS, EMULATOR_PATHS, NOISE_DIRS, REASONS, ROM_FOLDER, Needs, emummc_dirs
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -46,16 +48,18 @@ GROUPS = [
     {"id": "saves", "kind": "keep", "icon": "save", "name": "存档备份", "desc": "备份下来的游戏存档"},
     {"id": "cheats", "kind": "keep", "icon": "spark", "name": "金手指和 MOD", "desc": "各个游戏的金手指和 MOD"},
     {"id": "games", "kind": "guard", "icon": "box", "name": "游戏安装包", "desc": "放在卡上还没安装的游戏"},
-    {"id": "emus", "kind": "keep", "icon": "pad", "name": "模拟器和 ROM", "desc": "模拟器和里面的游戏、存档"},
+    {"id": "emus", "kind": "guard", "icon": "pad", "name": "模拟器和 ROM", "desc": "模拟器和里面的游戏、存档"},
+    {"id": "ports", "kind": "guard", "icon": "spark", "name": "移植游戏", "desc": "switch 文件夹里的移植游戏。要另外打补丁的，换包后重新打"},
     {"id": "media", "kind": "guard", "icon": "file", "name": "视频和音乐", "desc": "自己放进卡里的视频和音乐"},
     {"id": "amiibo", "kind": "keep", "icon": "tag", "name": "Amiibo 数据", "desc": "模拟的 Amiibo"},
     {"id": "apps", "kind": "keep", "icon": "grid", "name": "商店装的软件", "desc": "在 Switch 软件商店里装的软件和插件"},
     {"id": "linux", "kind": "keep", "icon": "layers", "name": "安卓和 Linux", "desc": "装在卡上的安卓、Linux 系统"},
     {"id": "misc", "kind": "keep", "icon": "list", "name": "白名单里的其他内容", "desc": "插件设置、主题等"},
     {"id": "black", "kind": "clear", "icon": "plug", "name": "黑名单", "desc": "旧插件和主题，留着可能开不了机"},
+    {"id": "unknown", "kind": "clear", "icon": "grid", "name": "认不出来的软件", "desc": "旧工具、小众模拟器，也可能是很小的游戏"},
     {"id": "rest", "kind": "clear", "icon": "folder", "name": "其他文件", "desc": "旧整合包的文件，会换成新的"},
 ]
-NO_SNAPSHOT = ("emu", "games", "media")     # 动辄几十 GB，不进快照
+NO_SNAPSHOT = ("emu", "games", "media", "emus", "ports")     # 动辄几十 GB，不进快照
 GROUP_DEFAULTS = {g["id"]: g["kind"] != "clear" for g in GROUPS}
 
 # 内置白名单里每条路径属于哪个类别；没列出的归 misc
@@ -64,7 +68,7 @@ _WHITE_GROUP = {
     "atmosphere/automatic_backups": "keys", "switch/prod.keys": "keys", "switch/prod_emummc.keys": "keys",
     "atmosphere/saves": "saves",
     "config/jksv": "saves", "switch/jksv": "saves", "jksv": "saves", "autoback": "saves", "switch/autobackup-manager": "saves",
-    "switch/jksv.nro": "saves", "switch/.overlays/ftpautoback.ovl": "saves",
+    "switch/jksv.nro": "saves", "switch/checkpoint": "saves", "switch/.overlays/ftpautoback.ovl": "saves",
     "switchroot": "linux", "bootloader/ini": "linux", "emuiibo": "amiibo",
     "emutendo": "emu",     # SX OS 的虚拟系统把 SD 卡上的 Nintendo 文件夹叫 Emutendo
     **{p: "emus" for p in (
@@ -73,6 +77,8 @@ _WHITE_GROUP = {
         "sloop+", "retroarch",
         "switch/retroarch_switch.nro", "switch/retroarch_switch", "switch/retroarch.nro", "switch/retroarch",
         "nds", "tico", "flashnx", "gbastation", "dusk", "twilitrealm")},
+    **{p: "emus" for p in EMULATOR_PATHS},
+    **{p: group for p, (group, _) in ports.ROOT_DATA.items()},
 }
 # 按扩展名认出来的用户文件，在卡上哪里都保留（拆分的大游戏是一个叫 xxx.nsp 的文件夹，也算）
 _EXT_GROUP = {
@@ -80,17 +86,24 @@ _EXT_GROUP = {
     **{e: "emus" for e in (
         "nes", "fds", "sfc", "smc", "gb", "gbc", "gba", "nds", "3ds", "cia", "n64", "z64", "v64", "gen", "smd",
         "sms", "gg", "pce", "ngp", "ngc", "ws", "wsc", "a26", "lnx", "32x", "iso", "cso", "chd", "pbp", "gcm", "rvz",
-        "wbfs", "cue")},
+        "wbfs", "cue", "gdi", "cdi", "cci", "cxi")},
     **{e: "media" for e in (
         "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "rmvb", "mp3", "flac", "wav", "aac", "m4a", "ogg",
         "ape", "wma", "opus")},
 }
 
+# 卡根目录叫这些名字的文件夹是放 ROM 的：里面只有 zip、bin、md 这种看不出是什么的，也算
+ROM_FOLDER_NAMES = set("fc nes famicom sfc snes gb gbc gba nds n64 ngc gc wii md genesis megadrive sms gg ss saturn dc dreamcast ps ps1 psx "
+                       "ps2 psp pce ngp ws arcade mame fba fbneo fbalpha neogeo cps cps1 cps2 cps3 街机 模拟器 模拟器游戏 游戏rom".split())
+DISC_PARTS = ("bin", "img", "sub", "ccd")     # 光盘镜像的另一半，和 .cue 放在一起
+
 _EXTRA_WHITE = ("bootloader/ini", "switch/JKSV.nro", "switch/retroarch_switch.nro", "switch/retroarch_switch", "switch/retroarch.nro",
                 "switch/retroarch")
 
 WHY = {"user": "你的设置", "black": "黑名单", "white": "白名单", "default": "不在白名单", "on": "整组保留", "off": "整组不保留",
-       "pc": "不是存储卡，不清理", "patchmod": "游戏补丁", **REASONS}
+       "pc": "不是存储卡，不清理", "patchmod": "游戏补丁",
+       "so": "安卓移植游戏", "console": "主机移植游戏", "engine": "有游戏数据包", "music": "有游戏音乐、视频", "layout": "有游戏文件夹",
+       "data": "有游戏数据", "big": "数据超过 20 MB", "companion": "移植游戏的程序", "romdir": "放 ROM 的文件夹", **REASONS}
 DEFAULT_WHYS = {"default", *REASONS}     # 这些都是"白名单没管到"，按其余一律清除处理
 
 
@@ -157,6 +170,19 @@ class Node:
     size: int = 0
 
 
+@dataclass
+class RomFolder:
+    """卡根目录下放 ROM 的文件夹。"""
+    copies: set[str]        # 拷进去的 atmosphere、bootloader、switch
+    rom_dirs: set[str]      # 直接放着 ROM 的文件夹：和 ROM 在一起的音轨也算 ROM
+    inner: set[str]         # 里面有别的类别的东西，要往里走
+
+    def owns(self, path: str, ext: str | None) -> bool:
+        if any(under(path, c) for c in self.copies):
+            return False
+        return ext != "media" or path.rsplit("/", 1)[0] in self.rom_dirs
+
+
 class RuleSet:
     def __init__(self, groups: dict[str, bool], user: dict[str, str],
                  extra_white: list[tuple[str, str]], extra_black: list[tuple[str, str]],
@@ -190,6 +216,10 @@ class RuleSet:
         self._root = root
         self._patch_folders: dict[str, tuple[patches.PatchFolder, str | None]] = {}
         self._switch_copies: dict[str, bool] = {}
+        self._folders: dict[str, ports.Folder] = {}               # switch 里的文件夹 → 是不是移植游戏
+        self._siblings: dict[str, dict[str, str]] = {}            # switch 里有哪些文件夹：名字（ports.key）→ 路径
+        self._rom_folders: dict[str, RomFolder | None] = {}
+        self._cues: list[str] | None = None
         self._switch_roots = set(SWITCH_ROOTS) | self._package_tops
         self._user_inner = _ancestors(self.user)
         self._inner = (_ancestors(p for p, *_ in self.white) | _ancestors(p for p, *_ in self.black)
@@ -232,6 +262,13 @@ class RuleSet:
             return "black", None
         parts = path.split("/")
         hit = next((w for w in self.white if under(path, w[0])), None)
+        app = self._app_entry(parts) if self._root and not hit else None
+        if app:
+            if self.port(app)[0]:
+                return "ports", None
+            group = self._data_owner(app)
+            if group:
+                return group, None
         if hit:
             entry = hit[0]
             if entry in (CONTENTS, "bootloader/ini") and len(parts) > 2:
@@ -239,6 +276,9 @@ class RuleSet:
             why = self.needs.reason(entry, hit[2]) if self.needs and entry != CONTENTS else None
             return ("rest", why) if why else (hit[2], None)
         ext = ext_group(path)
+        rom = self._rom_folder(parts[0]) if self._root and ext != "games" else None
+        if rom and rom.owns(path, ext):
+            return "emus", None
         if ext == "media" and parts[0] in self._package_tops:
             return "rest", "plugmedia"      # 整合包自己的文件夹里的音乐、视频是插件带的
         if ext in ("media", "emus") and self._nested_copy(parts):
@@ -252,7 +292,104 @@ class RuleSet:
         if "/".join(parts[:2]) in MOD_PATCH_DIRS and len(parts) > 2 and self._root:
             why = self.patch_folder("/".join(parts[:3]))[1]
             return ("rest", why) if why else ("cheats", None)
+        if app and app.count("/") == 1 and self._unknown(app):
+            return "unknown", None
+        if len(parts) == 1 and self._root and self._disc_part(path):
+            return "emus", None
         return "rest", None
+
+    # ---------- 按内容认：移植游戏、放 ROM 的文件夹 ----------
+
+    def _app_entry(self, parts: list[str]) -> str | None:
+        """路径属于 switch 里的哪一项（switch/<文件夹> 或 switch/<程序>.nro）。拷到别的文件夹里的 switch 也一样看。"""
+        for i, part in enumerate(parts[:-1]):
+            if part == "switch" and (i == 0 or self._switch_copy("/".join(parts[:i + 1]))):
+                name = parts[i + 1]
+                return None if name.startswith(".") or ports.key(name) in ports.TOOLS else "/".join(parts[:i + 2])
+        return None
+
+    def _full(self, path: str) -> str:
+        return os.path.join(self._root, *path.split("/"))
+
+    def folder(self, app: str) -> ports.Folder:
+        """switch 里的一个文件夹：是不是移植游戏，有多大。新整合包也带的文件不算它的。"""
+        if app not in self._folders:
+            full = self._full(app)
+            self._folders[app] = ports.look(full, lambda rel: f"{app}/{rel}" in self._package) if os.path.isdir(full) else ports.Folder(None)
+        return self._folders[app]
+
+    def port(self, app: str) -> tuple[str | None, str]:
+        """(是移植游戏的理由, 游戏文件夹)。程序放在文件夹外面的（switch/abc.nro 和 switch/abc），跟着文件夹走。"""
+        if not app.endswith(".nro"):
+            return self.folder(app).why, app
+        base = app.rsplit("/", 1)[0]
+        if base not in self._siblings:
+            try:
+                with os.scandir(self._full(base)) as found:
+                    names = sorted(e.name.lower() for e in found if e.is_dir(follow_symlinks=False) and not e.name.startswith("."))
+            except OSError:
+                names = []
+            self._siblings[base] = {ports.key(n): f"{base}/{n}" for n in names}
+        near = self._siblings[base].get(ports.key(app.rsplit("/", 1)[1]))
+        if near and self._app_entry(near.split("/")) and not any(under(near, w[0]) for w in self.white) and self.folder(near).why:
+            return "companion", near
+        return None, app
+
+    def _data_owner(self, app: str) -> str | None:
+        """数据放在卡根目录的程序（见 ports.ROOT_DATA）：数据还在，程序也留着。"""
+        name = ports.key(app.rsplit("/", 1)[1])
+        for folder, (group, words) in ports.ROOT_DATA.items():
+            if any(w in name for w in words) and self.needs and self.needs.has_data(folder):
+                return group
+        return None
+
+    def _unknown(self, app: str) -> bool:
+        """认不出来的软件：卡上 switch 里的 .nro，或者有东西的文件夹，新整合包里没有。"""
+        if app in self._package or any(under(w[0], app) for w in self.white):
+            return False
+        return app.endswith(".nro") or self.folder(app).files > 0
+
+    def _rom_folder(self, top: str) -> RomFolder | None:
+        """卡根目录下自己建的、放了 ROM 的文件夹：里面的东西整个留下（.bin、存档、封面），免得一个游戏只留一半。
+        拷进去的 atmosphere、bootloader、switch 不算，照原来的规则看。"""
+        if top not in self._rom_folders:
+            fits = (top not in self._switch_roots and top not in SYSTEM_ROOTS and top not in IGNORED_ROOTS and top not in LINUX_ROOTS
+                    and not top.startswith((".", "l4t-")) and os.path.isdir(self._full(top)))
+            self._rom_folders[top] = self._read_rom_folder(top) if fits else None
+        return self._rom_folders[top]
+
+    def _read_rom_folder(self, top: str) -> RomFolder | None:
+        copies, rom_dirs, others = set(), set(), set()
+        for here, dirs, names in os.walk(self._full(top)):
+            sub = os.path.relpath(here, self._full(top)).replace("\\", "/").lower()
+            base = top if sub == "." else f"{top}/{sub}"
+            inner = []
+            for d in dirs:
+                low = d.lower()
+                if low in ("atmosphere", "bootloader") or (low == "switch" and self._switch_copy(f"{base}/{low}")):
+                    copies.add(f"{base}/{low}")
+                elif low not in NOISE_DIRS:
+                    inner.append(d)
+            dirs[:] = inner
+            found = {f"{base}/{n.lower()}": ext_group(f"{base}/{n}") for n in dirs + names}
+            if "emus" in found.values():
+                rom_dirs.add(base)
+            others |= {p for p, group in found.items() if group == "games" or (group == "media" and "emus" not in found.values())}
+        if not rom_dirs and not (top in ROM_FOLDER_NAMES and self.needs and self.needs.has_data(top, ROM_FOLDER)):
+            return None
+        return RomFolder(copies, rom_dirs, _ancestors(copies | others))
+
+    def _disc_part(self, path: str) -> bool:
+        """直接放在卡根目录的 .bin：有同名的 .cue 才是光盘镜像（payload.bin 不是）。"""
+        stem, _, ext = path.rpartition(".")
+        if ext not in DISC_PARTS:
+            return False
+        if self._cues is None:
+            try:
+                self._cues = [n.lower()[:-4] for n in os.listdir(self._root) if n.lower().endswith(".cue")]
+            except OSError:
+                self._cues = []
+        return any(stem.startswith(c) for c in self._cues)
 
     def _nested_copy(self, parts: list[str]) -> bool:
         """路径里面套着一份大气层、hekate 或者插件的文件夹（不在卡的最外层）。按里面的路径认，不因为外面多一层文件夹就当成影音、ROM 保留。"""
@@ -306,10 +443,23 @@ class RuleSet:
         on = self.groups[group]
         if group == "black":
             return Verdict(True, "on", group, path in self._package) if on else Verdict(False, "black", group)
-        if group == "rest":
+        if group in ("rest", "unknown"):
+            idle = "unknown" if group == "unknown" else idle
             return Verdict(True, "on", group, path in self._package) if on else Verdict(False, idle or "default", group)
-        kept = "patchmod" if group == "cheats" and "/".join(path.split("/")[:2]) in MOD_PATCH_DIRS else "white"
+        kept = self._kept_why(path, group)
         return Verdict(True, kept, group, path in self._package) if on else Verdict(False, "off", group)
+
+    def _kept_why(self, path: str, group: str) -> str:
+        parts = path.split("/")
+        if group == "cheats" and "/".join(parts[:2]) in MOD_PATCH_DIRS:
+            return "patchmod"
+        if self._root and not any(under(path, w[0]) for w in self.white):
+            app = self._app_entry(parts) if group == "ports" else None
+            if app:
+                return self.port(app)[0] or "white"
+            if group == "emus" and self._rom_folders.get(parts[0]):
+                return "romdir"
+        return "white"
 
     def needs_descent(self, path: str) -> bool:
         """文件夹里面有没有处理方式不一样的东西；没有就整个当一项。"""
@@ -321,7 +471,10 @@ class RuleSet:
             return True                         # 补丁文件夹被整个拉黑时也往里走，游戏 MOD 要单独留
         if self._black(path):
             return False
-        return path in self._inner
+        if path in self._inner:
+            return True
+        rom = self._rom_folder(path.split("/", 1)[0]) if self._root else None
+        return bool(rom) and path in rom.inner    # ROM 文件夹里还有安装包、影音，或者拷进去的 atmosphere：往里走，分开看
 
     def may_delete(self, path: str) -> bool:
         """最后一道关：不是存储卡时，大气层文件夹以外的东西绝不删。"""
@@ -418,8 +571,8 @@ def _measure(path: str) -> tuple[int, int]:
     return files, size
 
 
-def _holds_ext(folder: str, rel: str) -> bool:
-    """文件夹里有没有按扩展名认得出的游戏、影音。
+def _holds_kept(folder: str, rel: str, rules: RuleSet) -> bool:
+    """文件夹里有没有按扩展名认得出的游戏、影音，或者拷在里面的 switch 有没有移植游戏。
 
     不管那一类开没开都往里走：开着就留下，关着也要单独算进那一类，免得几十 GB 的游戏被当成普通文件夹存进快照。
     """
@@ -427,6 +580,8 @@ def _holds_ext(folder: str, rel: str) -> bool:
         sub = os.path.relpath(here, folder).replace("\\", "/")
         base = rel if sub == "." else f"{rel}/{sub}"
         if any(ext_group(f"{base}/{n}") for n in dirs + names):
+            return True
+        if base.lower().endswith("/switch") and any(rules.group_of(f"{base}/{d}".lower()) == "ports" for d in dirs):
             return True
     return False
 
@@ -450,7 +605,7 @@ def scan(sd_root: str, rules: RuleSet) -> list[Node]:
                 walk(entry.path, path)
                 continue
             verdict = rules.evaluate(key)
-            if is_dir and not verdict.keep and verdict.why in DEFAULT_WHYS and _holds_ext(entry.path, key):
+            if is_dir and not verdict.keep and verdict.why in DEFAULT_WHYS and _holds_kept(entry.path, key, rules):
                 # 一个普通文件夹里放了游戏、视频：往里走，只清别的，游戏留下
                 walk(entry.path, path)
                 continue

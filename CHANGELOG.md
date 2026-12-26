@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-26
+
+### Added
+
+- Swap keeps ported games in the `switch` folder. They are recognised by what is inside the folder: Android libraries, console executables, engine data files, music, typical game folders, or a lot of data next to the program. The list shows each one's name, icon and size.
+- Swap knows more popular emulators: Vita3K, PFBneo, PGEN, pNES, pSNES, NetherSX2, DraStic, melonDS, mGBA, J2me-nx, Yokoi, Dolphin, Azahar, DuckStation and the community build of PPSSPP. As before, an emulator stays only when the card has games or saves for it.
+- Programs in `switch` that swap cannot recognise are listed in a group of their own with name and icon. They are cleaned by default and can be ticked to stay.
+
+### Changed
+
+- Emulators, ROMs and ported games no longer go into snapshots, because of their size. Choosing not to keep them asks for confirmation first.
+
+### Fixed
+
+- A ROM folder made by hand on the card is kept as a whole. Before, only files with a known extension stayed, so a PS1 game kept its `.cue` and lost its `.bin`.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added

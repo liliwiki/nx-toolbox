@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from core import card, extras, patches, rules, source, ultra
+from core import card, extras, patches, ports, rules, source, ultra
 
 # 步骤名：页面的进度条按名字认步骤，名字改了页面也要跟着改
 S_DOWNLOAD, S_EXTRACT, S_SNAPSHOT, S_CLEAN, S_INSTALL, S_VERIFY = (
@@ -27,6 +27,7 @@ TITLES = {"install": "安装整合包", "update": "更新整合包", "reinstall"
           "extras": "安装下载内容"}
 
 MAX_ITEMS = 300                     # 每个类别最多列出这么多项，再多页面就卡了
+APP_GROUPS = ("emus", "ports", "unknown")     # 这几类里 switch 下的软件显示名字和图标
 TITLE_INFO_FILE = "toolbox.json"    # 插件自带的说明文件，里面有给人看的名字
 
 
@@ -198,7 +199,7 @@ def view(plan: Plan) -> dict:
         if not mine:
             continue
         items = [describe(plan.card_path, n.path, n.is_dir, n.verdict, plan.ruleset) for n in mine[:MAX_ITEMS]]
-        if meta["id"] == "rest" and not plan.ruleset.card:
+        if meta["id"] in ("rest", "unknown") and not plan.ruleset.card:
             # 不是存储卡：白名单以外的也不动，这一组只是列出来，不能改
             meta = {**meta, "kind": "keep", "fixed": True, "desc": "不是存储卡，只更新整合包里的文件"}
         groups.append({**meta, **_outcome(mine), "count": len(mine), "items": items, "more": max(0, len(mine) - MAX_ITEMS)})
@@ -217,12 +218,38 @@ def describe(card_path: str, path: str, is_dir: bool, verdict: rules.Verdict, rs
         cls, text = "keep", f"{why} · 保留" + ("，同名文件会更新" if verdict.overwritten else "")
     else:
         cls, text = "del", f"{why} · 清除"
+    program = app_file(card_path, path) if verdict.group in APP_GROUPS else None
     return {"path": path, "dir": is_dir, "keep": verdict.keep, "cls": cls, "text": text,
-            "hint": _hint(card_path, path, rs), "fixed": verdict.why == "pc"}
+            "hint": _hint(card_path, path, rs, verdict.group, program), "fixed": verdict.why == "pc", "app": bool(program)}
 
 
-def _hint(card_path: str, path: str, rs: rules.RuleSet) -> str:
-    """atmosphere/contents 下的模块如果带了 toolbox.json，就用里面的名字；没有就不显示。
+def app_file(card_path: str, path: str) -> str | None:
+    """switch 里的一项（文件夹或 .nro）的程序文件，用来读名字和图标。没有就是 None。"""
+    parts = path.replace("\\", "/").split("/")
+    if len(parts) < 2 or parts[-2].lower() != "switch":
+        return None
+    full = os.path.join(card_path, *parts)
+    if os.path.isfile(full):
+        return full if full.lower().endswith(".nro") else None
+    name = ports.key(parts[-1])
+    for folder, near in ((full, False), (os.path.dirname(full), True)):      # 先在文件夹里找，没有再看外面同名的
+        try:
+            found = sorted(n for n in os.listdir(folder) if n.lower().endswith(".nro") and not n.startswith("."))
+        except OSError:
+            continue
+        best = next((n for n in found if ports.key(n) == name), None if near or not found else found[0])
+        if best:
+            return os.path.join(folder, best)
+    return None
+
+
+def _size(amount: int) -> str:
+    return f"{amount / 1e9:.1f} GB" if amount >= 1e9 else f"{amount / 1e6:.0f} MB" if amount >= 1e6 else f"{max(1, round(amount / 1e3))} KB"
+
+
+def _hint(card_path: str, path: str, rs: rules.RuleSet, group: str = "", program: str | None = None) -> str:
+    """模拟器、移植游戏、认不出来的软件：程序里写的名字和版本；后两种再加上多大。
+    atmosphere/contents 下的模块如果带了 toolbox.json，就用里面的名字；没有就不显示。
     exefs_patches 下的文件夹写上是哪个游戏的补丁、有几个。"""
     parts = path.replace("\\", "/").split("/")
     app = rs.store.get(rules.norm(path))
@@ -231,6 +258,13 @@ def _hint(card_path: str, path: str, rs: rules.RuleSet) -> str:
         if have and latest and have != latest:
             return f"{app} · 商店里有新版本 {latest}（装的是 {have}）"
         return f"{app} {have}".strip()
+    if group in APP_GROUPS and len(parts) > 1 and parts[-2].lower() == "switch":
+        info = ports.read_app(program) if program else ports.App()
+        if group == "emus":
+            latest = rs.store_latest.get(next((n for n in rs.store_latest if ports.key(n) == ports.key(parts[-1])), ""), "")
+            return f"{info.label} · 商店里有新版本 {latest}" if latest and ports.newer(info.version, latest) else info.label
+        size = rs.folder(rules.norm(path)).size or (os.path.getsize(program) if program else 0)
+        return " · ".join(t for t in (info.label, _size(size) if size else "") if t)
     if len(parts) == 3 and rules.norm("/".join(parts[:2])) in patches.PATCH_DIRS:
         info = rs.patch_folder(rules.norm(path))[0]
         return patches.describe(info) if info.files else ""

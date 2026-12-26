@@ -30,6 +30,7 @@ Three rules, checked in order:
 
 Everything else is removed, then the new package is installed.
 
+- Ported games in the `switch` folder are recognised by their files and kept; programs it cannot recognise are listed separately, so you can tick the ones to keep
 - See which files will change before you start, folder by folder
 - Online packages are listed without downloading the whole archive
 - A snapshot taken before the update lets you restore removed and overwritten files

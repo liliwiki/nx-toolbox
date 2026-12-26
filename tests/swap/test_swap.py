@@ -331,6 +331,98 @@ class RulesOnCardTest(CardTest):
         self.assertFalse([p for p, keep in nodes.items() if p.startswith("新建文件夹") and keep], "套了一层的插件文件不留")
         self.assertTrue(nodes.get("Music/Switch/song.mp3"))
 
+    def test_ports_emulators_and_rom_folders(self):
+        """移植游戏按里面的文件认，热门模拟器按名单，自己建的 ROM 文件夹整个留；认不出来的单独列出来，默认清除。"""
+        cases = {
+            # 移植游戏的七种特征
+            "switch/papers_please/libmain.so": ("ports", KEEP, "switch/papers_please", "so"),
+            "switch/shh-nx/game_root/default.xex": ("ports", KEEP, "switch/shh-nx", "console"),
+            "switch/quake/id1/pak0.pak": ("ports", KEEP, "switch/quake", "engine"),
+            "switch/tune/a/1.ogg": ("ports", KEEP, "switch/tune", "music"),
+            "switch/tetris/assets/a.png": ("ports", KEEP, "switch/tetris", "layout"),
+            "switch/touhou/touhou9/th09.dat": ("ports", KEEP, "switch/touhou", "data"),
+            "switch/daytona/daytona.zip": ("ports", KEEP, "switch/daytona", "big"),
+            "switch/Shh_NX.nro": ("ports", KEEP, "switch/shh_nx.nro", "companion"),       # 程序放在文件夹外面
+            # 工具：只有程序和设置，或者在工具名单里
+            "switch/oldtool/oldtool.nro": ("unknown", DEL, "switch/oldtool", "unknown"),
+            "switch/tiny.nro": ("unknown", DEL, "switch/tiny.nro", "unknown"),
+            "switch/tinfoil/db.dat": ("rest", DEL, "switch/tinfoil", "default"),
+            "switch/DBI/DBI.nro": ("rest", DEL, "switch/DBI", "default"),
+            "switch/logs-only/logs/big.dat": ("unknown", DEL, "switch/logs-only", "unknown"),
+            # 热门模拟器
+            "switch/pfbneo/roms/kof97.zip": ("emus", KEEP, "switch/pfbneo", "white"),
+            "switch/Vita3K/Vita3K.nro": ("emus", KEEP, "switch/Vita3K", "white"),
+            "vita/ux0/app/PCSE00001/eboot.bin": ("emus", KEEP, "vita", "white"),
+            "switch/java/game.jar": ("emus", KEEP, "switch/java", "white"),
+            "switch/J2me-nx.nro": ("emus", KEEP, "switch/J2me-nx.nro", "white"),
+            "switch/ppsspp-nx/PSP/SAVEDATA/a/b.bin": ("emus", KEEP, "switch/ppsspp-nx", "white"),
+            "switch/yokoi/yokoi.nro": ("rest", DEL, "switch/yokoi", "unused"),              # 模拟器里没有游戏
+            "kirikiri/fate/data.xp3": ("emus", KEEP, "kirikiri", "white"),
+            "switch/Kirikiroid2.nro": ("emus", KEEP, "switch/Kirikiroid2.nro", "white"),    # 数据在卡根目录，程序跟着留
+            "switch/Checkpoint/saves/Zelda/a.bin": ("saves", KEEP, "switch/Checkpoint", "white"),
+            # 自己建的 ROM 文件夹
+            "PS1/ff7/ff7.cue": ("emus", KEEP, "PS1", "romdir"),
+            "街机/kof97.zip": ("emus", KEEP, "街机", "romdir"),
+            "disc.cue": ("emus", KEEP, "disc.cue", "white"),
+            "disc.bin": ("emus", KEEP, "disc.bin", "white"),
+            "payload.bin": ("rest", DEL, "payload.bin", "default"),
+        }
+        big = {"switch/touhou/touhou9/th09.dat": 200_000, "switch/daytona/daytona.zip": 21_000_000, "switch/logs-only/logs/big.dat": 200_000,
+               "switch/tinfoil/db.dat": 200_000}
+        for rel in cases:
+            write(self.root, rel, bytes(big.get(rel, 100)))
+        for rel in ("switch/tune/a/2.ogg", "switch/tune/a/3.ogg", "switch/tetris/save/s.json", "switch/papers_please/pp_nx.nro",
+                    "switch/oldtool/config.ini", "PS1/ff7/ff7.bin", "PS1/ff7/ff7.sav", "PS1/cover.png"):
+            write(self.root, rel, bytes(100))
+        rs, nodes = api._rules(self.card), self.nodes()
+        for group, keep, entry, why in cases.values():
+            with self.subTest(entry=entry):
+                verdict = rs.evaluate(rules.norm(entry))
+                self.assertEqual((verdict.group, verdict.keep, verdict.why), (group, keep, why))
+                self.assertEqual(nodes.get(entry, {n.lower(): k for n, k in nodes.items()}.get(entry.lower())), keep)
+        # 认不出来的在页面上单独一类，勾上就留
+        view = api.plan(self.card)
+        shown = {g["id"]: g for g in view["groups"]}
+        self.assertEqual(shown["unknown"]["checked"], "false")
+        self.assertIn("switch/tiny.nro", [i["path"] for i in shown["unknown"]["items"]])
+        api.set_rules(self.card, ["switch/tiny.nro"], True)
+        self.assertTrue(self.verdict("switch/tiny.nro"))
+        api.set_group("ports", False, self.card)
+        self.assertFalse(self.verdict("switch/quake"))
+        # 新整合包也带的文件不算游戏数据：旧版本照样清掉
+        packed = rules.RuleSet({}, {}, [], [], ["switch/quake/id1/pak0.pak"], root=self.card)
+        self.assertFalse(packed.evaluate("switch/quake").keep)
+
+    def test_rom_folder_with_other_things(self):
+        """ROM 文件夹里拷进去的整合包照样清，安装包和影音归自己的类别，关掉"模拟器"不会连带删掉。"""
+        for rel in ("掌机/a.gba", "掌机/a.sav", "掌机/说明.txt", "掌机/atmosphere/package3", "掌机/switch/tool/tool.nro",
+                    "掌机/switch/gta/libmain.so", "掌机/dl/Zelda.xci", "掌机/电影/m.mp4"):
+            write(self.root, rel, bytes(100))
+        want = {"掌机/a.gba": KEEP, "掌机/a.sav": KEEP, "掌机/说明.txt": KEEP, "掌机/atmosphere": DEL, "掌机/switch/tool": DEL,
+                "掌机/switch/gta": KEEP, "掌机/dl/Zelda.xci": KEEP, "掌机/电影/m.mp4": KEEP}
+        nodes = self.nodes()
+        self.assertEqual({p: nodes.get(p) for p in want}, want)
+        api.set_group("emus", False, self.card)
+        nodes = self.nodes()
+        self.assertEqual([p for p in want if nodes.get(p)], ["掌机/switch/gta", "掌机/dl/Zelda.xci", "掌机/电影/m.mp4"])
+
+    def test_app_name_icon_and_size(self):
+        icon = b"\xff\xd8\xff" + bytes(20)
+        nacp = bytearray(0x4000)
+        nacp[14 * 0x300:14 * 0x300 + 6] = "游戏".encode()
+        nacp[0:4] = b"Game"
+        nacp[0x3060:0x3065] = b"1.2.3"
+        head = bytes(0x10) + b"NRO0" + bytes(4) + struct.pack("<I", 0x40) + bytes(0x24)
+        assets = b"ASET" + bytes(4) + struct.pack("<6Q", 0x38, len(icon), 0x38 + len(icon), len(nacp), 0, 0)
+        write(self.root, "switch/tiny/tiny.nro", head + assets + icon + bytes(nacp))
+        write(self.root, "switch/bad.nro", head)
+        item = next(i for g in api.plan(self.card)["groups"] if g["id"] == "unknown" for i in g["items"] if i["path"] == "switch/tiny")
+        self.assertEqual((item["hint"], item["app"]), ("游戏 1.2.3 · 17 KB", True))
+        self.assertTrue(api.app_icon(self.card, "switch/tiny").startswith("data:image/jpeg;base64,"))
+        self.assertEqual(api.app_icon(self.card, "switch/bad.nro"), "")
+        with self.assertRaises(OSError):
+            api.app_icon(self.card, "../../x.nro")
+
     def test_plan(self):
         plan = api.plan(self.card)
         self.assertTrue(plan["card_mode"])

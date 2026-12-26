@@ -105,11 +105,13 @@ async function start() {
   const plan = S.plan, has = S.source.kind === 'online' || S.source.kind === 'local', t = plan.totals;
   const m = MODE[plan.mode], snap = S.opts.snapshot && t.backup;
   const off = plan.groups.filter(g => g.kind !== 'clear' && !g.fixed && g.checked !== 'true').map(g => g.name);
+  const lost = plan.groups.find(g => g.id === 'unknown' && g.checked !== 'true' && !g.fixed);
   const c = S.card, where = `<span class="mono sel">${esc(c.letter)}</span> ${esc(c.label)}${c.total_gb ? `（${c.total_gb} GB，已用 ${c.used_gb} GB）` : ''}${c.place ? `<br>${esc(c.place)}。只动这个分区里的文件，正版系统不受影响。` : ''}`;
   // 每次开始前都确认一遍位置和数量，免得选错了盘
   const ok = await ask({ title: m.ask, danger: true, ok: t.delete ? m.okDel : m.ok,
     body: `位置：${where}<br>${plan.card_mode ? '' : '这里不是可移动存储卡，只覆盖整合包里的文件，白名单以外的也不清理。<br>'}`
       + `会${plan.mode === 'extras' ? extrasLine(plan.extras, true) : countLine(t.delete, t.install, has, false) + extrasLine(plan.extras)}。`
+      + `${lost ? `<br>其中有<b>认不出来的软件</b>（${lost.checked === 'mixed' ? lost.text : `${lost.count} 项`}），可能是很小的游戏，想留的先在列表里勾上。` : ''}`
       + `${off.length && t.delete ? `<br>没有全部保留：<b>${off.join('、')}</b>。` : ''}${!has && t.delete ? '<br>大气层本身也会被清掉，之后要再装一次整合包才能开机。' : ''}`
       + `${S.source.downloaded ? '<br>整合包已经下载好了，不用再下载。' : ''}`
       + `${!t.backup ? '' : `<br>${snap ? '会先创建快照，之后可以恢复。' : `<span style="color:var(--red)">没有开快照，${t.delete ? '清掉' : '覆盖'}后无法恢复。</span>`}`}` });

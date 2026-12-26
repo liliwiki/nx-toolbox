@@ -5,6 +5,8 @@ const GUARD_WARNING = {
   emu: '这是正版系统的数据（Nintendo）和虚拟系统（emuMMC），里面有已安装的游戏。体积太大，<b>不会存进快照</b>，清掉之后无法恢复。',
   games: '这些是放在卡上的游戏安装包。体积太大，<b>不会存进快照</b>，清掉之后无法恢复，只能重新拷贝。',
   media: '这些是放在卡上的视频和音乐。体积太大，<b>不会存进快照</b>，清掉之后无法恢复。',
+  emus: '这些是模拟器、ROM 和模拟器里的存档。体积太大，<b>不会存进快照</b>，清掉之后无法恢复。',
+  ports: '这些是移植游戏，里面有游戏文件，可能还有存档。体积太大，<b>不会存进快照</b>，清掉之后无法恢复，只能重新拷贝。',
   keys: '联网证书是给真实系统刷机用的。<br><br>大气层只有在能正常进入真实系统或虚拟系统时才会提取它，进不去就提取不了。虚拟系统又是从真实系统复制出来的，所以两个系统都进不去时，想修复真实系统只能刷机；那时如果没有联网证书，就只能刷成被封禁（ban）的机器。<br><br>除非你在别处另有备份，否则不要清掉。',
 };
 async function confirmDrop(group, what) {
@@ -33,14 +35,24 @@ function rowHtml(r) {
   return `<div class="sub ${r.fresh ? 'fresh' : ''}" style="padding-left:${ROW_PAD + r.depth * INDENT}px" data-k="${esc(r.key)}" data-p="${esc(r.path)}" data-t="${r.type}">
     ${r.expandable ? `<button class="disc ${r.open ? 'on' : ''}" aria-expanded="${r.open}" aria-label="展开 ${esc(r.label)}">${ic('chev', 13)}</button>` : '<span class="disc-sp"></span>'}
     <button class="cb" role="checkbox" aria-checked="${r.checked}" aria-label="保留 ${esc(r.path)}" ${r.fixed ? 'disabled' : ''}>${ic('check', 13, 'ck')}${ic('dash', 13, 'mx')}</button>
-    <span class="fi ${r.dir ? '' : 'f'}">${ic(r.dir ? 'folder' : 'file', 15)}</span>
+    <span class="fi ${r.dir ? '' : 'f'}">${r.app && S.icons.get(r.path) ? `<img class="ai" src="${S.icons.get(r.path)}" alt="">` : ic(r.dir ? 'folder' : 'file', 15)}</span>
     <span class="mono sel nm">${r.hint ? `<b class="tn">${esc(r.hint)}</b><em>${esc(r.label)}</em>` : esc(r.label)}</span><span class="why ${r.cls === 'keep' ? '' : r.cls}">${r.text}</span></div>`;
+}
+/* 软件的图标在卡上的程序文件里，列出来以后再一个个读，读好了直接换上，不重画整个列表 */
+async function loadIcon(path) {
+  if (S.icons.has(path)) return;
+  S.icons.set(path, '');
+  const card = S.card, src = await api.app_icon(card.path, path).catch(() => '');
+  if (!src || S.card !== card) return;
+  S.icons.set(path, src);
+  $$(`.sub[data-p="${CSS.escape(path)}"][data-t="item"] .fi`).forEach(el => { el.innerHTML = `<img class="ai" src="${src}" alt="">`; });
 }
 /* 卡上真实存在的一项：文件，或者整个处理方式一致的文件夹（点开时再去读里面的内容） */
 function itemRows(item, gid, depth, label, fresh) {
   const key = gid + '|' + item.path, open = item.dir && S.openDirs.has(key), kids = open ? S.lazy.get(item.path) : null;
   let html = rowHtml({ key, path: item.path, type: 'item', depth, label, dir: item.dir, expandable: item.dir, open, fresh,
-    checked: item.keep, cls: item.cls, text: item.text, hint: item.hint, fixed: item.fixed });
+    checked: item.keep, cls: item.cls, text: item.text, hint: item.hint, fixed: item.fixed, app: item.app });
+  if (item.app) loadIcon(item.path);
   if (open) {
     const inner = fresh || S.justOpened === key;
     html += kids ? (kids.map(k => itemRows(k, gid, depth + 1, k.path.split('/').pop(), inner)).join('') || `<div class="sub faint" style="padding-left:${ROW_PAD + (depth + 1) * INDENT + 22}px">空文件夹</div>`)
@@ -78,7 +90,7 @@ function paintGroups() {
   const keep = S.plan.groups.filter(g => g.kind !== 'clear'), clear = S.plan.groups.filter(g => g.kind === 'clear');
   box.innerHTML = plain
     ? `<div class="sec">卡上现在的文件</div><div class="card">${S.lazy.has(CARD_ROOT) ? S.lazy.get(CARD_ROOT).map(k => itemRows(k, 'card', 0, k.path, false)).join('') : '<div class="sub faint">正在读取…</div>'}</div>`
-    : `${keep.length ? `<div class="sec">会保留 <span>在白名单里。取消勾选就会清掉</span></div><div class="card">${keep.map(row).join('')}</div>` : ''}
+    : `${keep.length ? `<div class="sec">会保留 <span>白名单里的，和认出来的移植游戏、ROM。取消勾选就会清掉</span></div><div class="card">${keep.map(row).join('')}</div>` : ''}
     ${clear.length ? `<div class="sec">会清除 <span>${S.source.kind === 'online' || S.source.kind === 'local' ? '清掉后装上新的整合包。' : ''}想留下的可以勾上</span></div><div class="card">${clear.map(row).join('')}</div>` : ''}`;
   S.justOpened = null;
   if (plain) {
@@ -96,7 +108,7 @@ function paintGroups() {
     const toggle = () => { S.open.has(id) ? S.open.delete(id) : S.open.add(id); paintGroups(); };
     el.querySelector('.grp-h .disc').onclick = toggle; el.querySelector('.grp-t').onclick = toggle;
     const cb = el.querySelector('.grp-h .cb');
-    cb.onclick = async () => { const on = cb.getAttribute('aria-checked') !== 'true'; if (!on && !await confirmDrop(group, group.name)) return; cb.setAttribute('aria-checked', on); await api.set_group(id, on); replan(); };
+    cb.onclick = async () => { const on = cb.getAttribute('aria-checked') !== 'true'; if (!on && !await confirmDrop(group, group.name)) return; cb.setAttribute('aria-checked', on); await api.set_group(id, on, S.card.path); replan(); };
     $$('.sub[data-k]', el).forEach(sub => {
       const key = sub.dataset.k, path = sub.dataset.p, disc = sub.querySelector('.disc');
       const open = () => { if (S.openDirs.has(key)) S.openDirs.delete(key); else { S.openDirs.add(key); S.justOpened = key; } paintGroups(); };
@@ -133,7 +145,7 @@ function openRules() {
     async onOpen() {
       const paint = () => {
         const shown = rows.filter(r => (filter === 'all' || (filter === 'hit' ? r.hit : r.act === filter)) && (!query || r.path.toLowerCase().includes(query)));
-        $('#r-n').textContent = `共 ${rows.length} 条规则，这张卡命中 ${rows.filter(r => r.hit).length} 条。先看你的设置，再看黑名单，再看白名单，其余清除。`;
+        $('#r-n').textContent = `共 ${rows.length} 条规则，这张卡命中 ${rows.filter(r => r.hit).length} 条。先看你的设置，再看黑名单，再看白名单，移植游戏按文件夹里的内容认，其余清除。`;
         $('#r-l').innerHTML = shown.map(r => `<div class="rl ${r.hit ? '' : 'miss'}"><span class="tag ${r.act === 'keep' ? 'ok' : 'bad'}">${r.act === 'keep' ? '保留' : '清除'}</span><span class="mono sel">${esc(r.path)}</span>${r.hit ? '<span class="tag info">命中</span>' : ''}<span class="tag ${r.src === '你的设置' ? 'info' : r.src === '内置' ? '' : 'warn'}">${r.src}</span>${r.src === '你的设置' ? `<button class="btn txt" data-rm="${esc(r.path)}">移除</button>` : ''}</div>`).join('') || '<p class="muted">没有符合的规则。</p>';
         $$('[data-rm]').forEach(b => b.onclick = async () => { await api.clear_rule(b.dataset.rm); await reload(); loadPlan(); });
       };

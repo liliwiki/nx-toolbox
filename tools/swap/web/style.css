@@ -42,6 +42,7 @@
 .disc-sp{width:22px;flex:none}
 .sub .fi{display:grid;place-items:center;color:var(--link);cursor:default}
 .sub .fi.f{color:var(--faint)}
+.sub .ai{display:block;width:24px;height:24px;border-radius:5px;object-fit:cover}
 .sub .nm{cursor:default}
 .sub .tn{font-family:var(--font);font-weight:500;font-size:13px}
 .sub .why.mix{color:var(--orange)}

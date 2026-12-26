@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from core import card, extras, firmware, patches, plan, rules, run, snapshots, source, store, ultra
+from core import card, extras, firmware, patches, plan, ports, rules, run, snapshots, source, store, ultra
 from nxsdk import api
 from nxsdk.api import BaseApi, Cancelled, Job
 
@@ -553,11 +554,20 @@ class Api(BaseApi):
         return {**plan.view(plan.make(card_path, self._listing, self._settings(), self._menu, self._titles, self._paths)),
                 "source": self.source()}
 
-    def set_group(self, group_id: str, on: bool) -> dict:
+    def app_icon(self, card_path: str, path: str) -> str:
+        """switch 里一个软件的图标（data: 地址），没有就是空的。"""
+        run._inside(card_path, path)            # 不在卡里的会报错
+        program = plan.app_file(card_path, path)
+        icon = ports.read_icon(program) if program else b""
+        return "data:image/jpeg;base64," + base64.b64encode(icon).decode() if icon else ""
+
+    def set_group(self, group_id: str, on: bool, card_path: str | None = None) -> dict:
         if group_id not in rules.GROUP_DEFAULTS:
             return {"error": f"这个类别不能开关：{group_id}"}
         settings = self._settings()
-        probe = rules.RuleSet(settings["groups"], {}, [], [], self._listing.files if self._listing else None)
+        # 移植游戏这些要看卡上的内容才知道是哪一类，所以有卡就按卡上的算
+        probe = (self._rules(card_path) if card_path else
+                 rules.RuleSet(settings["groups"], {}, [], [], self._listing.files if self._listing else None))
         # 整组重新勾选时，把组里单独设过的项一起还原
         user = {p: v for p, v in settings["user"].items() if probe.group_of(rules.norm(p)) != group_id}
         self._save(groups={**settings["groups"], group_id: bool(on)}, user=user)

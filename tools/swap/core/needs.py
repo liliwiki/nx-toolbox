@@ -82,6 +82,7 @@ SAVES_ONLY = Data(exts=("\0",), saves=True)
 _ROM_DIR = Data("norom", exts=(ROMS,), saves=True)
 # JKSV（J-D-K/JKSV）：工作目录默认 sdmc:/JKSV，备份在 <工作目录>/<游戏>/<备份名>（文件夹或 .zip）。
 #   _TRASH_ 是删掉的备份；svi 是导出的存档信息，单独没用；saves 是等着导入的存档，算数据
+ROM_FOLDER = Data("norom", exts=(ROMS, "md", "gdi", "cdi", "ccd", "img"), ignore=("readme*.md",), saves=True)   # 名字就叫 fc、街机的文件夹
 JKSV_DATA = Data("nosave", depth=2, skip=("svi",))
 PROFILES: dict[str, Data] = {
     "jksv": JKSV_DATA,
@@ -106,6 +107,22 @@ PROFILES: dict[str, Data] = {
 }
 PROFILES["theme"] = PROFILES["themes"]       # 有的整合包写成单数的 Theme
 
+# 热门模拟器（游戏默认放在自己的文件夹里）：文件夹 → 卡上有这些扩展名的游戏也算用得到。小众的不收。
+#   pEMU 系列（PFBneo、PGEN、pNES、pSNES）的游戏多是 zip，从扩展名看不出来，放在 roms 里也算
+_EMULATORS: dict[str, tuple[str, ...]] = {
+    "pfbneo": (), "pgen": ("gen", "smd", "sms", "gg", "32x"), "pnes": ("nes", "fds"), "psnes": ("sfc", "smc"),
+    "nethersx2": ("iso", "chd", "cso"), "drastic": ("nds",), "melonds": ("nds",), "mgba": ("gba", "gbc", "gb"),
+    "yokoi": (), "dolphin": ("iso", "gcm", "rvz", "wbfs"), "azahar": ("3ds", "cia", "cci", "cxi"),
+    "duckstation": ("cue", "chd", "pbp"),
+}
+_PEMU = ("pfbneo", "pgen", "pnes", "psnes")
+_EMU_DIR = Data("norom", exts=(ROMS, "md", "gw", "mgw", "ps2"), ignore=("readme*.md", "changelog*.md", "licen[cs]e*.md"), saves=True)
+PROFILES.update({f"switch/{name}": _EMU_DIR for name in _EMULATORS})
+PROFILES["switch/vita3k"] = Data("norom", skip=("data", "lang", "shaders-builtin", "shaderlog"), ignore=("*.nro", "config.yml"))
+PROFILES["switch/checkpoint"] = Data("nosave", only=("saves", "extdata"))      # Checkpoint 的存档备份
+PROFILES["switch/java"] = Data("norom", exts=("jar", "jad"))
+PROFILES["switch/j2me-nx"] = Data("nosave", ignore=("*.nro", "*.ini", "*.cfg"))
+
 # 程序和它的附属物：卡上有它用得到的数据才留 ——
 #   dirs 里的数据文件夹按档案有数据，或者卡上有扩展名 exts 的游戏，或者（模拟器）自己文件夹里有存档
 OWNERS = [
@@ -118,8 +135,9 @@ OWNERS = [
      "dirs": ("gbastation/roms", "gbastation/saves", "gbastation/duckstation/memcards",
               "gbastation/duckstation/savestates", "gbastation/backup", "gbastation/export")},
     # PPSSPP：switch/ppsspp 是记忆棒，PSP/SAVEDATA 存档、PSP/PPSSPP_STATE 即时存档、PSP/GAME 游戏
-    {"paths": ("switch/ppsspp",), "exts": ("iso", "cso", "pbp", "chd"),
-     "dirs": ("switch/ppsspp/psp/savedata", "switch/ppsspp/psp/ppsspp_state", "switch/ppsspp/psp/game")},
+    # 社区版叫 ppsspp-nx，里面的结构一样
+    {"paths": ("switch/ppsspp", "switch/ppsspp.nro", "switch/ppsspp-nx", "switch/ppsspp-nx.nro"), "exts": ("iso", "cso", "pbp", "chd"),
+     "dirs": tuple(f"switch/{name}/psp/{sub}" for name in ("ppsspp", "ppsspp-nx") for sub in ("savedata", "ppsspp_state", "game"))},
     # NooDS：存档默认在 ROM 旁边，也可以放 switch/noods/saves、states
     {"paths": ("switch/noods", "switch/noods.nro"), "exts": ("nds",),
      "dirs": ("nds", "switch/noods/saves", "switch/noods/states")},
@@ -131,7 +149,15 @@ OWNERS = [
     {"paths": ("retroarch", "switch/retroarch_switch.nro", "switch/retroarch_switch", "switch/retroarch.nro",
                "switch/retroarch"), "exts": EMU_ALL,
      "dirs": ("roms", "rom", "retroarch/cores/savefiles", "retroarch/cores/savestates")},
+    # Vita3K：装进去的游戏和存档在 vita/ux0
+    {"paths": ("switch/vita3k", "switch/vita3k.nro", "vita"), "dirs": ("vita", "switch/vita3k")},
+    # J2me-nx：游戏在 switch/java，存档在 switch/j2me-nx
+    {"paths": ("switch/j2me-nx", "switch/j2me-nx.nro", "switch/java"), "dirs": ("switch/java", "switch/j2me-nx")},
+    *({"paths": (f"switch/{name}", f"switch/{name}.nro", *(("switch/drasticds.nro",) if name == "drastic" else ())), "exts": exts,
+       "dirs": (f"switch/{name}", *(("roms", "rom") if name in _PEMU else ()))} for name, exts in _EMULATORS.items()),
 ]
+# 上面所有模拟器的路径，rules 据此归到"模拟器和 ROM"
+EMULATOR_PATHS = tuple(p for o in OWNERS if "exts" in o or "switch/vita3k" in o["paths"] or "switch/java" in o["paths"] for p in o["paths"])
 # 插件的配置：插件还在（新整合包里有，或者卡上的会留下），而且里面有数据才留
 CONFIGS = {
     "config/ftpsrv": ("ftpsrv", "sphaira", "ftp"),
@@ -163,6 +189,7 @@ REASONS = {
     "front": "插件前端，不是游戏",
     "plugmedia": "插件自带的音乐、视频",
     "nested": "套在别的文件夹里的插件文件，不是自己放的影音",
+    "unknown": "认不出来",
 }
 _OWNER_OF = {p: o for o in OWNERS for p in o["paths"]}
 
