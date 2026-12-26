@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - A ROM folder made by hand on the card is kept as a whole. Before, only files with a known extension stayed, so a PS1 game kept its `.cue` and lost its `.bin`.
+- Activation, updates and downloads failed with "cannot reach the activation server" on computers whose Windows lacks newer root certificates, such as the ones in internet cafes that are reset at every start. The toolbox now brings its own set of root certificates and uses it together with the ones in Windows.
 
 ## [0.5.0] - 2026-12-24
 

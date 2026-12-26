@@ -12,18 +12,24 @@
 - 海外入口不接受 HEAD 请求（会返回 403），所以问文件信息用只取 1 个字节的 GET（probe）。
 
 不是下载站的网址（用户自己填的下载地址）原样去连，也一样能接着下。
+
+所有 https 连接都要用 tls()：网吧这类精简过的系统里根证书不全，只靠系统自带的会连不上。
 """
 
 from __future__ import annotations
 
+import functools
 import http.client
 import json
 import os
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import certifi
 
 ORIGINS = {"cn": "https://download.liliwiki.com", "global": "https://global-download.liliwiki.com"}
 REGION_PATH = "/api/line/region"   # 下载站网页自动选线路用的同一个接口，返回 {"country": "CN"}
@@ -37,6 +43,19 @@ FINAL_HTTP = {304, 400, 401, 404, 410, 416}   # 这些换线路、重试也没�
 
 _lock = threading.Lock()
 _line: str | None = None       # 现在先用哪条线路，None 表示还没选
+
+
+# ======== 安全连接 ========
+
+@functools.cache
+def tls() -> ssl.SSLContext:
+    """验证服务器用的根证书：系统里的，加上工具箱自己带的一份（certifi）。
+
+    Windows 平时不带全根证书，要用到时才由系统自己去下载，Python 不会触发这一步。网吧电脑每次重启都还原，
+    就一直缺着，报 CERTIFICATE_VERIFY_FAILED。系统里的也要留着：公司网络会往里面加自己的证书。"""
+    context = ssl.create_default_context()
+    context.load_verify_locations(certifi.where())
+    return context
 
 
 # ======== 线路 ========
@@ -53,7 +72,7 @@ def _country() -> str:
     """Cloudflare 看到的国家代码，问不到返回空字符串。"""
     req = urllib.request.Request(ORIGINS["global"] + REGION_PATH, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=REGION_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=REGION_TIMEOUT, context=tls()) as resp:
             return str(json.loads(resp.read(4096).decode("utf-8")).get("country") or "").upper()
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return ""
@@ -64,8 +83,10 @@ def _direct_rtt() -> float:
     （第二次不用再握手，约等于一次往返）。不走代理设置，但开着 TUN 模式代理时量到的就是实际走的路。
     连不上返回无穷大。"""
     parts = urllib.parse.urlsplit(ORIGINS["cn"])
-    kind = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = kind(parts.hostname, parts.port, timeout=2)
+    if parts.scheme == "https":
+        conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=2, context=tls())
+    else:
+        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=2)
     best = float("inf")
     try:
         for _ in range(2):
@@ -128,7 +149,7 @@ def open_url(url: str, headers: dict | None = None, timeout: float = 20):
     for key, real in candidates(url):
         req = urllib.request.Request(real, headers={"User-Agent": USER_AGENT, **(headers or {})})
         try:
-            resp = urllib.request.urlopen(req, timeout=timeout)
+            resp = urllib.request.urlopen(req, timeout=timeout, context=tls())
         except (OSError, http.client.HTTPException) as exc:
             if _final(exc):
                 raise

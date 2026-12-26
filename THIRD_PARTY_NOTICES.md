@@ -37,6 +37,7 @@ Release builds are produced with PyInstaller and include the Python runtime and 
 - pywebview (BSD 3-Clause) - https://github.com/r0x0r/pywebview
 - pythonnet and clr-loader (MIT) - https://github.com/pythonnet/pythonnet
 - bottle, proxy_tools (MIT)
+- certifi, the root certificates collected by Mozilla (MPL 2.0) - https://github.com/certifi/python-certifi
 - Microsoft WebView2 loader, redistributed with pywebview under Microsoft's terms
 
 The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) (Inno Setup License); its setup and uninstall programs are part of the installer and the installed folder.

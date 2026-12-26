@@ -237,7 +237,7 @@ def _post(name: str, body: dict | None = None) -> dict:
     for _line, url in net.candidates(SERVER + name):
         request = urllib.request.Request(url, data=data, headers={"User-Agent": net.USER_AGENT, "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
+            with urllib.request.urlopen(request, timeout=TIMEOUT, context=net.tls()) as resp:
                 answer = json.loads(resp.read().decode("utf-8"))
                 if isinstance(answer, dict):
                     return answer

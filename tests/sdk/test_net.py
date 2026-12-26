@@ -4,6 +4,8 @@
 """
 
 import io
+import re
+import ssl
 import sys
 import threading
 import unittest
@@ -91,6 +93,26 @@ def _start(test) -> ThreadingHTTPServer:
 
 def gets(server, path="/f.zip") -> list[dict]:
     return [headers for method, p, headers in server.log if method == "GET" and p == path]
+
+
+class TlsTest(unittest.TestCase):
+    def test_works_without_system_roots(self):
+        """网吧电脑的系统里没有下载站用的根证书，工具箱自己带的要顶上。"""
+        bare = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self.assertEqual(bare.get_ca_certs(), [])
+        net.tls.cache_clear()
+        self.addCleanup(net.tls.cache_clear)
+        with mock.patch.object(ssl, "create_default_context", return_value=bare):
+            context = net.tls()
+        names = {value for cert in context.get_ca_certs() for part in cert["subject"] for key, value in part if key == "commonName"}
+        self.assertIn("ISRG Root X1", names)                     # 两条线路的证书都由它签出来
+        self.assertEqual((context.verify_mode, context.check_hostname), (ssl.CERT_REQUIRED, True))
+
+    def test_every_connection_uses_it(self):
+        for path in sorted((support.ROOT / "nxsdk").glob("*.py")):
+            for call in re.findall(r"(?:urlopen|HTTPSConnection)\([^\n]*", path.read_text(encoding="utf-8")):
+                with self.subTest(file=path.name, call=call):
+                    self.assertIn("tls()", call)
 
 
 class LineTest(unittest.TestCase):
