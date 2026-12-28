@@ -101,6 +101,11 @@ SKIP_PAGES = {"创建双虚拟入口": None, "开启单游戏金手指记忆": N
 NO_AUTOBOOT = "不自动进入"
 CUSTOM = "自定义"              # 风扇曲线拖过滑块以后，预设记成这个
 AUTOBOOT, AUTOBOOT_TOGGLE = "*开机默认启动", "自动进入系统"
+# 点一次做一次的修复，不是「装了就一直在」的内容：它们写的文件（签名补丁、名单、商店设置）很多整合包本来就带，
+# 看文件在不在认不出装没装过。所以不标「卡上已有」，换包也不自动装回，用户自己勾了才做
+ONE_OFF = {"修复游戏报错", "在线更新黑白名单", "修复商店国内源"}
+# 只对带「在线下载」菜单的整合包有用的（保险留的就是这个包的大气层）：别家的包不列出来
+OWN_ONLY = ONE_OFF | {"防炸大气层保险"}
 TAIL = re.compile(r"\s*[-–]\s*(\[.*\])?\s*$|\s*(下载|更新)$")
 
 REMOVE_DIR = f"{PACKAGES}/More/Del/"
@@ -244,6 +249,11 @@ class Item:
     def label(self) -> str:
         """说做了什么时用的名字：分页里的带上页名（自定义风扇曲线：手持 33°C）。"""
         return f"{self.sub}：{(self.part + ' ') if self.part else ''}{self.title}" if self.sub else self.title
+
+    @property
+    def content(self) -> bool:
+        """装了就一直在卡上的下载内容（补丁、amiibo），看文件就知道装没装过。"""
+        return self.kind == "action" and not self.remove and self.title not in ONE_OFF
 
     def accepts(self, value, disk: Disk | None = None) -> bool:
         """value 是不是这一项能设的值。"""
@@ -537,6 +547,10 @@ class Catalog:
 
     def find(self, item_id: str) -> Item | None:
         return next((i for i in self.items if i.id == item_id), None)
+
+    def hide_own(self) -> None:
+        """整合包和卡上都没有「在线下载」菜单，用的是默认那份：去掉只对带这个菜单的包有用的。"""
+        self.items = [i for i in self.items if i.title not in OWN_ONLY]
 
     def groups(self, disk: Disk | None, values: bool = True) -> list[dict]:
         order = {name: i for i, name in enumerate(CATEGORIES)}
@@ -1007,7 +1021,7 @@ class Picks:
 def lost_downloads(catalog: Catalog, paths: dict, card: Disk, disk: Disk, picked: list[str]) -> list[str]:
     """换包：卡上已经装了（不管是在哪装的）、没勾选，但清理会把它的文件清掉的下载内容，装回去。"""
     return [i.id for i in catalog.items
-            if i.kind == "action" and not i.remove and i.id not in picked and installed(paths.get(i.id), card)
+            if i.content and i.id not in picked and installed(paths.get(i.id), card)
             and any(card.exists(p) and not disk.exists(p) for p in paths[i.id])]
 
 

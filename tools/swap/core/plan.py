@@ -137,6 +137,7 @@ def make(card_path: str, listing: source.Listing | None, settings: dict, menu: e
     installs = [f for f in listing.files if rs.will_install(f)] if listing else []
     picks = picks_of(settings, bool(listing))
     titles = titles or {}
+    picks.actions = [i for i in picks.actions if i in titles]                # 勾过、但现在的包没列出来的不做
     shown = [title for i, title in titles.items() if i in picks.actions]     # 按菜单里的顺序
     if picks.tweaks:
         shown.append(f"改回你改过的 {len(picks.tweaks)} 项设置")

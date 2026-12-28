@@ -210,9 +210,10 @@ p{margin:0}svg{flex:none}
 .v2 .step{cursor:default}.v2 .step:not(.on):hover{background:none}
 .v2 .step:not(.on,.past){color:var(--muted)}
 .v2 .step.past .nt{--tint:#34a853}.v2 .step.on .nt{--tint:#ffffff40}
-/* 导航栏：没往下滚时看不见底，滚了才有毛玻璃；右边是主按钮 */
+/* 导航栏：没往下滚时看不见底，一滚就有毛玻璃（内容会从返回按钮底下过）；右边是主按钮 */
 .v2 .navbar{display:flex;gap:8px}
-.v2 .navbar:not(.scrolled){background:none;backdrop-filter:none}
+.v2 .navbar{background:color-mix(in srgb,var(--bg) 86%,transparent)}
+.v2 .navbar:not(.under){background:none;backdrop-filter:none}
 .v2 .navbar .navback[hidden]{display:none}
 .v2 .navtitle{padding-left:8px;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .navgo{margin-left:auto;flex:none;display:flex;align-items:center;gap:12px;min-width:0;padding-right:6px}

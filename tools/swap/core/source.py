@@ -6,31 +6,30 @@
 - 下载缓存：下载好以后一直留着，关掉窗口前再装几次（装成功了想再装、失败了重试）都不用再下一遍。
   用之前会问一下服务器，文件换了就重新下载；包是坏的就删（drop）。
   关窗口时删掉这个窗口的整个缓存文件夹（close）；程序崩溃或被强制结束没来得及删的，下次打开时清掉（sweep）。
+  用户设成保留下载的包时，关窗口前把下载好的挪到 KEPT_DIR，下次打开接着用（load_kept）。
   每个窗口一个自己的文件夹，里面放一个一直开着的占用文件。别的窗口还开着时，
   它的占用文件删不掉，sweep 就跳过它，不会把正在用的缓存删了。解压用的临时文件夹也放在这里面，一起清。
 """
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import io
-import locale
+import json
 import os
-import re
 import shutil
 import struct
 import subprocess
 import tempfile
 import threading
-import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from core import extras
-from nxsdk import api, net
+from nxsdk import api, archive as archives, net
 
-BIN_7Z = Path(__file__).resolve().parent.parent / "bin" / "7z" / "7z.exe"
 RANGE_BLOCK = 256 * 1024
 MENU_LIMIT = 256 * 1024          # 菜单文件只读这么多（正常的都只有几 KB）
 ROOT_DIRS = ("atmosphere", "bootloader")
@@ -39,6 +38,8 @@ FIRMWARE_MIN_NCA = 10
 ARCHIVE_EXTS = (".zip", ".7z", ".rar")
 CACHE_DIR = api.DATA_DIR / "swap-cache"
 LOCK_NAME = "using.lock"
+KEPT_DIR = api.DATA_DIR / "swap" / "downloads"      # 用户要保留的下载，每个网址一个文件夹，about.json 里写着它是哪来的
+ABOUT = "about.json"
 HEAD_TIMEOUT = 10
 
 
@@ -208,27 +209,7 @@ def list_online(url: str) -> Listing:
 
 
 def _list_7z(path: str) -> list[str]:
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    result = subprocess.run([str(BIN_7Z), "l", "-slt", "-ba", "-sccUTF-8", path], capture_output=True, text=True,
-                            encoding="utf-8", errors="replace", timeout=120, creationflags=flags)
-    if result.returncode != 0:
-        raise ValueError("读不了这个压缩包")
-    # 每一项是一段 "键 = 值"。文件夹的标记：zip、rar 有 "Folder = +"；7z 没有这一行，看 Attributes 里的 D
-    names, item = [], {}
-
-    def flush() -> None:
-        if "Path" in item and item.get("Folder") != "+" and "D" not in item.get("Attributes", "").split(" ", 1)[0]:
-            names.append(item["Path"].replace("\\", "/"))
-        item.clear()
-
-    for line in result.stdout.splitlines():
-        if line.startswith("Path = ") and "Path" in item:
-            flush()
-        key, sep, value = line.partition(" = ")
-        if sep:
-            item[key] = value
-    flush()
-    return names
+    return [entry.name for entry in archives.listing(path)]
 
 
 @dataclass
@@ -295,48 +276,8 @@ def extract(archive_path: str, dest: str, progress, check) -> None:
                 archive.extract(member, dest)
                 progress(index / len(members), f"{index} / {len(members)}", member.filename)
         return
-    _extract_7z(archive_path, dest, progress, check)
-
-
-def _extract_7z(archive_path: str, dest: str, progress, check) -> None:
-    """7-Zip 在另一个进程里解压。-bsp1 让它把百分比写到输出里，这边读出来显示；停止时结束它。"""
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     name = os.path.basename(archive_path)
-    progress(0.0, "", name)
-    proc = subprocess.Popen([str(BIN_7Z), "x", archive_path, f"-o{dest}", "-y", "-bso0", "-bsp1"],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
-    state = {"pct": 0, "err": b""}
-
-    def read_progress() -> None:
-        while chunk := proc.stdout.read1(4096):
-            found = re.findall(rb"(\d+)%", chunk)
-            if found:
-                state["pct"] = int(found[-1])
-
-    def read_errors() -> None:
-        state["err"] = proc.stderr.read()
-
-    readers = [threading.Thread(target=read_progress, daemon=True), threading.Thread(target=read_errors, daemon=True)]
-    for reader in readers:
-        reader.start()
-    try:
-        while proc.poll() is None:
-            check()
-            progress(state["pct"] / 100, f"{state['pct']}%", name)
-            time.sleep(0.2)
-    except BaseException:
-        proc.kill()
-        proc.wait()
-        raise
-    finally:
-        for reader in readers:
-            reader.join(5)
-        proc.stdout.close()
-        proc.stderr.close()
-    if proc.returncode != 0:
-        message = state["err"].decode(locale.getpreferredencoding(False), "replace").strip()
-        raise OSError(f"解压失败：{message[:200] or f'7-Zip 返回 {proc.returncode}'}")
-    progress(1.0, "100%", "")
+    archives.extract(archive_path, dest, lambda frac: progress(frac, f"{frac:.0%}", name if frac < 1 else ""), check)
 
 
 # ---- 下载缓存 ----
@@ -379,10 +320,40 @@ def sweep() -> None:
                 pass
 
 
-def close() -> None:
-    """关窗口：删掉这个窗口的全部缓存。"""
+def load_kept() -> None:
+    """以前留下来的下载，还完整的接着用。打开窗口时调一次。"""
+    for about in KEPT_DIR.glob(f"*/{ABOUT}"):
+        try:
+            entry = json.loads(about.read_text(encoding="utf-8"))
+            url, path = entry.pop("url"), about.parent / entry.pop("name")
+            if path.stat().st_size == entry["size"]:
+                with _lock:
+                    _entries.setdefault(url, {"etag": None, "modified": None, **entry, "path": str(path)})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+
+
+def _keep(url: str, entry: dict) -> None:
+    path = Path(entry["path"])
+    home = KEPT_DIR / hashlib.sha256(url.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    if path.parent == home or not path.is_file():
+        return
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir(parents=True, exist_ok=True)
+    os.replace(path, home / path.name)
+    about = {k: entry.get(k) for k in ("size", "etag", "modified")}
+    (home / ABOUT).write_text(json.dumps({"url": url, "name": path.name, **about}, ensure_ascii=False), encoding="utf-8")
+
+
+def close(keep: bool = False) -> None:
+    """关窗口：删掉这个窗口的全部缓存。keep：下载好的包先挪出来留着。"""
     global _dir, _handle
     with _lock:
+        for url, entry in _entries.items() if keep else ():
+            try:
+                _keep(url, entry)
+            except OSError:
+                pass                     # 留不下来就下次重新下载
         _entries.clear()
         if _handle is not None:
             _handle.close()

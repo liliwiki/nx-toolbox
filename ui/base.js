@@ -176,11 +176,12 @@ const OK_MARK = '<svg class="okmark" viewBox="0 0 56 56" fill="none" stroke="cur
    - 导航栏里的标题自动跟当前页的大标题一样，想写别的就在 h1 上加 data-nav；
    - 页头用 pageHead，危险的提醒用 warnLine，搜索框用 searchBox，都在上面。 */
 function toolShell({ state, api, brand, pages, views, back = () => '', onBack = () => {}, look = 1, onNav = () => false, steps = () => [] }) {
-  const HIDE_TITLE_AT = 44, POLL_JOB_MS = 150;
+  const HIDE_TITLE_AT = 44, UNDER_BAR_AT = 4, POLL_JOB_MS = 150;
   const main = $('#main'), navbar = $('#navbar'), backBtn = $('#back');
   const v2 = look === 2, slot = navbar.lastElementChild;
   const listed = () => typeof pages === 'function' ? pages() : pages;
-  const settle = () => { navbar.classList.toggle('scrolled', main.scrollTop > HIDE_TITLE_AT); if (v2) mirror(); };
+  // under：内容已经滑到导航栏底下了，这时就要有毛玻璃，不然大标题会和返回按钮叠在一起
+  const settle = () => { navbar.classList.toggle('under', main.scrollTop > UNDER_BAR_AT); navbar.classList.toggle('scrolled', main.scrollTop > HIDE_TITLE_AT); if (v2) mirror(); };
   /* 主按钮滚出去了，就在导航栏右边放一个一样的，点它等于点原来那个 */
   function mirror() {
     const h1 = $('#page h1'), name = h1 && (h1.dataset.nav || h1.textContent);
@@ -255,14 +256,14 @@ const ETA = '<span class="eta"></span>';
 const etaText = (st, short) => (st && st.running !== false && st.eta && st.eta[short ? 'short' : 'text']) || '';
 const showEta = (st, root = document) => $$('.eta', root).forEach(el => { const t = etaText(st); if (el.textContent !== t) el.textContent = t; });
 
-/* 收费工具的免费次数。freeNote 放在页面里要显示的地方，showFree 问一次服务器再填进去；激活过的不显示。
-   text：{ temp: 有临时码时怎么说, left: n => 还剩 n 次时怎么说（没有免费次数的工具不写）, over: 用完了、要激活时怎么说, held: 这一次留给别的事了怎么说 } */
+/* 收费工具还能用几次。freeNote 放在页面里要显示的地方，showFree 问一次服务器再填进去；买断过的不显示。
+   text：{ temp: 按次买的或临时码还剩 n 次时怎么说（一句话，或者 n => 一句话）, left: n => 还剩 n 次时怎么说（没有免费次数的工具不写）, over: 用完了、要激活时怎么说, held: 这一次留给别的事了怎么说, again: 线刷同一台 30 天内再刷不扣时怎么说 } */
 const freeNote = '<p class="small muted freenote" role="status" hidden></p>';
 let freeLeft = null;
 async function showFree(api, text) {
   const paint = () => {
     const r = freeLeft; if (!r) return;
-    const say = r.full ? '' : r.offline && (text.left || r.temp) ? '免费次数和临时码记在服务器上，现在连不上激活服务器。开始前要能联网，买断后不用' : r.held ? text.held : r.temp && text.temp ? text.temp : r.left ? text.left(r.left) : text.over;
+    const say = r.full ? '' : r.offline && (text.left || r.temp) ? '使用次数记在服务器上，现在连不上激活服务器。开始前要能联网' : r.held ? text.held : r.again ? text.again : r.temp && text.temp ? (typeof text.temp === 'function' ? text.temp(r.temp) : text.temp) : r.left ? text.left(r.left) : text.over;
     $$('.freenote').forEach(p => { p.textContent = say; p.hidden = !say; });
   };
   paint();

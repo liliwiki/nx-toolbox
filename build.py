@@ -96,12 +96,17 @@ def build_app() -> None:
     payload = ROOT / "nxsdk" / "payload"
     if payload.is_dir():
         extra += ["--add-data", f"{payload}{os.pathsep}nxsdk/payload"]
+    extra += ["--add-data", f"{ROOT / 'nxsdk' / 'bin'}{os.pathsep}nxsdk/bin"]         # 7-Zip
+    extra += ["--exclude-module", "nxsdk.horizon"]           # 收费工具共用的部分，另外编译好再放进去，见 compile_paid()
     pyinstaller("--onedir", "--name", "NXToolbox", "--icon", str(ICON), "--distpath", str(ROOT / "dist"),
                 "--version-file", str(version_file("NXToolbox", "NS 工具箱")),
                 "--exclude-module", "tkinter", "--collect-submodules", "nxhost", "--collect-submodules", "nxsdk",
                 *stdlib, *extra, str(ROOT / "host.py"))
     for name in BUNDLED:
         shutil.copytree(ROOT / name, INTERNAL / name, ignore=shutil.ignore_patterns("__pycache__"))
+    for manifest in (INTERNAL / "tools").glob("*/tool.json"):
+        if json.loads(manifest.read_text(encoding="utf-8")).get("held"):       # 还没做好的工具，这一版不发布
+            shutil.rmtree(manifest.parent)
     compile_paid()
     # 同一个版本号可能重新打包，留一个打包时间让安装程序分得出来
     stamped = {**APP, "build": time.strftime("%Y%m%d%H%M%S")}
@@ -112,12 +117,14 @@ def compile_paid() -> None:
     """收费工具编译好再放进安装包，不带源码。编译脚本只在私有仓库里；公开仓库里没有收费工具，也就不用编译。"""
     script = ROOT / "scripts" / "compile_paid.py"
     if script.is_file():
-        subprocess.run([sys.executable, str(script), str(INTERNAL / "tools")], check=True)
+        subprocess.run([sys.executable, str(script), str(INTERNAL)], check=True)
     for manifest in (INTERNAL / "tools").glob("*/tool.json"):
         if json.loads(manifest.read_text(encoding="utf-8")).get("paid"):
             left = [p.name for p in manifest.parent.rglob("*.py") if p.name != "__init__.py" and p.stat().st_size > 200]
             if left:
                 sys.exit(f"{manifest.parent.name} 里还有源码，不能打包：{left}")
+    if left := [p.name for p in (INTERNAL / "nxsdk").rglob("*.py") if p.name != "__init__.py"]:
+        sys.exit(f"nxsdk 里还有源码，不能打包：{left}")
 
 
 def write_file_list() -> None:
@@ -186,14 +193,14 @@ def folder_mb(path: Path) -> float:
 
 
 def selftest(*args: str) -> dict:
-    """启动一次，等页面就绪后自己退出，返回耗时。"""
-    out = Path(tempfile.gettempdir()) / f"nxtoolbox_selftest_{time.time_ns()}.json"
-    subprocess.run([str(EXE), *args, "--selftest", str(out)], timeout=SELFTEST_TIMEOUT, check=False)
-    if not out.exists():
-        return {"error": "窗口没有就绪"}
-    info = json.loads(out.read_text(encoding="utf-8"))
-    out.unlink()
-    return info
+    """启动一次，等页面就绪后自己退出，返回耗时。
+    数据放在临时文件夹里：工具关掉时会清理自己的文件，不能清到这台电脑上真在用的（固件、快照、桌面上的线刷文件）。"""
+    with tempfile.TemporaryDirectory(prefix="nxtoolbox_selftest_", ignore_cleanup_errors=True) as home:
+        (Path(home) / "Desktop").mkdir()
+        out = Path(home) / "selftest.json"
+        subprocess.run([str(EXE), *args, "--selftest", str(out)], timeout=SELFTEST_TIMEOUT, check=False,
+                       env={**os.environ, "USERPROFILE": home, "LOCALAPPDATA": str(Path(home) / "AppData")})
+        return json.loads(out.read_text(encoding="utf-8")) if out.exists() else {"error": "窗口没有就绪"}
 
 
 def main() -> None:

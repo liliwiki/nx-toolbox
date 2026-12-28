@@ -16,5 +16,19 @@
       "path": "v2/snapshots",
       "where": "在「快照」里管理"
     }
+  ],
+  "keep": [
+    {
+      "key": "downloads",
+      "name": "下载的整合包和固件",
+      "note": "留着就不用再下载，服务器上换了新的会重新下载",
+      "path": "v2/swap/downloads"
+    },
+    {
+      "key": "snapshots",
+      "name": "最近 10 份快照",
+      "note": "不打开只留最近一份",
+      "path": "v2/snapshots"
+    }
   ]
 }

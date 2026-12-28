@@ -51,7 +51,7 @@ if str(BASE) not in sys.path:
 from nxhost import install, update, window
 from nxhost.detect import PROGRAMS, detect
 from nxsdk import api as sdk
-from nxsdk import license, net
+from nxsdk import license, net, tidy
 from nxsdk.api import BaseApi, Context
 from nxsdk.eta import Eta, Part
 
@@ -127,12 +127,27 @@ def _folder_mb(path: Path) -> float:
     return round(total / 1048576, 1)
 
 
+def _entry_mb(tool_id: str, entry: dict) -> float:
+    """tool.json 里声明的一处占了多少。setting：用户改过位置的话以这一项设置为准；没有 path 的默认在桌面；glob：只算这样命名的。"""
+    moved = sdk.load_settings().get(tool_id, {}).get(entry.get("setting", ""))
+    folder = Path(moved) if moved else sdk.LEGACY_DIR / entry["path"] if "path" in entry else Path(os.environ.get("USERPROFILE") or Path.home()) / "Desktop"
+    try:
+        return round(sum(_folder_mb(found) for found in folder.glob(entry["glob"])), 1) if "glob" in entry else _folder_mb(folder)
+    except OSError:
+        return 0.0
+
+
 class LauncherApi(BaseApi):
     def __init__(self, ctx: Context) -> None:
         super().__init__(ctx)
         self._update_info: dict | None = None
         self._update = {"state": "idle", "frac": 0.0, "detail": "", "error": ""}
         self._installer: Path | None = None
+        self._installing = False
+
+    def _tidy(self) -> None:
+        if not self._installing:                # 正在装的那份，装完打开时再删
+            update.cleanup()
 
     # ---- 在线更新 ----
 
@@ -193,6 +208,7 @@ class LauncherApi(BaseApi):
         if install.running_from(HOME):
             return {"error": "还有工具窗口开着。请先把它们关掉，再点一次。"}
         update.launch_installer(self._installer, HOME)
+        self._installing = True
         if self._window is not None:
             threading.Timer(0.2, self._window.destroy).start()
         return {"ok": True}
@@ -221,8 +237,8 @@ class LauncherApi(BaseApi):
     def shop(self) -> dict:
         return self._licensed(license.shop)
 
-    def order(self) -> dict:
-        return self._licensed(license.order)
+    def order(self, item: str) -> dict:
+        return self._licensed(license.order, item)
 
     def claim(self, no: str) -> dict:
         return self._licensed(license.claim, no)
@@ -277,13 +293,25 @@ class LauncherApi(BaseApi):
 
     def storage(self) -> dict:
         """各个工具占了多少空间。占用的位置由工具在 tool.json 的 storage 里自己声明。"""
-        items = []
-        for tool in (t for t in read_tools() if t["ready"]):
-            for entry in tool.get("storage", []):
-                moved = sdk.load_settings().get(tool["id"], {}).get(entry.get("setting", ""))    # 用户改过位置的话以设置为准
-                folder = Path(moved) if moved else sdk.LEGACY_DIR / entry["path"]
-                items.append({"tool": tool["name"], "name": entry["name"], "where": entry.get("where", ""), "mb": _folder_mb(folder)})
+        items = [{"tool": tool["name"], "name": entry["name"], "where": entry.get("where", ""), "mb": _entry_mb(tool["id"], entry)}
+                 for tool in read_tools() if tool["ready"] for entry in tool.get("storage", [])]
         return {"items": items, "data_dir": str(sdk.DATA_DIR)}
+
+    # ---- 关掉工具后保留什么 ----
+
+    def keeps(self) -> list[dict]:
+        """每个工具一组：哪些可以设成保留、现在开着没有、占了多少。工具在 tool.json 的 keep 里自己声明。"""
+        return [{"id": tool["id"], "name": tool["name"], "icon": tool["icon"],
+                 "items": [{"key": entry["key"], "name": entry["name"], "note": entry.get("note", ""), "on": tidy.kept(tool["id"], entry["key"]),
+                            "mb": _entry_mb(tool["id"], entry)} for entry in tool["keep"]]}
+                for tool in read_tools() if tool["ready"] and tool.get("keep")]
+
+    def set_keep(self, tool_id: str, key: str, on: bool) -> dict:
+        tool = next((t for t in read_tools() if t["id"] == tool_id), None)
+        if tool is None or key not in [entry["key"] for entry in tool.get("keep", [])]:
+            return {"error": "没有这个设置"}
+        tidy.set_kept(tool_id, key, bool(on))
+        return {"ok": True}
 
     def logs(self) -> list[dict]:
         return sdk.oplog_list()
@@ -346,10 +374,12 @@ def main() -> None:
         title, html=render_page(page), js_api=api, **window.place(size, (min(MIN_WIDTH, size[0]), MIN_HEIGHT)),
         background_color="#000000" if dark else "#f5f5f7")
     api._window = view
+    opened = tidy.Window(args.tool or "launcher", api._tidy)
     try:
-        webview.start(gui="edgechromium")
+        webview.start(gui="edgechromium", storage_path=str(opened.web))
     finally:
         api._shutdown()
+        opened.close(api._busy())
 
 
 if __name__ == "__main__":

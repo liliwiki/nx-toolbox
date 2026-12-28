@@ -19,9 +19,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 # 设置、日志、快照、激活信息都写到临时位置，不碰真实的 %LOCALAPPDATA%\NXToolbox 和 %ProgramData%\NXToolbox
+# 测试建的临时文件也都放在这里面。程序退出时整个删掉；那时还有文件开着、删不掉的，tests/run.py 等进程结束了再删
 DATA = Path(tempfile.mkdtemp(prefix="nxtoolbox_test_"))
 os.environ["LOCALAPPDATA"] = str(DATA)
 os.environ["ProgramData"] = str(DATA / "ProgramData")          # 激活信息
+TEMP = DATA / "Temp"
+TEMP.mkdir()
+os.environ["TEMP"] = os.environ["TMP"] = tempfile.tempdir = str(TEMP)
 atexit.register(shutil.rmtree, DATA, ignore_errors=True)
 
 # 测试绝不连真的激活服务器：免费次数问的是下面这个假的，平时不限次数
@@ -42,13 +46,15 @@ class FreeUses:
 
     def reset(self, online: bool = True, **limits) -> None:
         self.online, self.limits, self.open, self.finished = online, limits, {}, {}
-        self.codes = []                                     # 没用掉的临时码是给哪些工具的
+        self.codes = []                                     # 按次买的和临时码：还剩的每一次是给哪个工具的
+        self.flashed = set()                                # 30 天内刷成功过的主机，再刷不扣
         self.by_code = set()                               # 用临时码的那几次，不算免费次数
 
     def done(self, tool: str) -> int:
         return list(self.finished.values()).count(tool)
 
     def ask(self, tool=None, use_id=None, temp=False, consoles=()) -> dict:
+        again = bool(self.flashed & set(consoles))
         if not self.online:
             raise _license.Offline("测试里没网")
         results = _license._results()
@@ -64,13 +70,15 @@ class FreeUses:
             raise _license.LicenseError("用掉了", "spent")
         used = [tool for use, tool in {**self.open, **self.finished}.items() if use not in self.by_code]
         if use_id and use_id not in self.open:
-            if temp or (tool in self.limits and used.count(tool) >= self.limits[tool]):
+            if again:
+                self.by_code.add(use_id)
+            elif temp or (tool in self.limits and used.count(tool) >= self.limits[tool]):
                 if tool not in self.codes:
                     raise _license.LicenseError("不能用", "no_code" if temp else "used_up")
                 self.codes.remove(tool)
                 self.by_code.add(use_id)
             self.open[use_id] = tool
-        return {"uses": {t: {"used": used.count(t), "limit": self.limits.get(t, 999), "temp": self.codes.count(t)} for t in {*_license.FREE, *_license.TEMP}}}
+        return {"uses": {t: {"used": used.count(t), "limit": self.limits.get(t, 999), "temp": self.codes.count(t)} for t in {*_license.FREE, *_license.TEMP}}, "again": again}
 
 
 uses = FreeUses()

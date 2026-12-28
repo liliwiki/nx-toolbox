@@ -35,6 +35,7 @@
 .buy .code{width:232px;height:232px;border-radius:14px;background:#fff;display:grid;place-items:center;overflow:hidden;box-shadow:0 0 0 1px var(--hair)}
 .buy .code img{width:100%;height:100%;object-fit:contain}.buy .code p{color:#6e6e73;font-size:13px;padding:24px;text-align:center}
 .buy .info{display:flex;flex-direction:column;gap:14px}
+.sheet .amt{font-weight:600;font-variant-numeric:tabular-nums}.sheet .amt s{margin-left:6px;font-size:12px;font-weight:400;color:var(--faint)}
 .buy .cost{font-size:32px;font-weight:600;line-height:1.1}.buy .cost s{font-size:16px;font-weight:400;color:var(--faint);margin-left:8px}
 .buy .no{font:600 24px/1.2 var(--mono);letter-spacing:.06em;user-select:text}
 .wait{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:10px;background:var(--fill)}
@@ -124,23 +125,26 @@ async function launch(btn) {
 
 /* ---------- 激活和购买 ---------- */
 const ORDER_POLL_MS = 5000;
-/* free：每个工具还能免费用几次，记在服务器上，这里是上次问到的。换卡和线刷没有免费次数。temp：还有几个没用掉的临时码 */
+/* 状态见 nxsdk/license.py 的 state()。full：以前的买断，全部工具不限次。set：新的买断包含的工具。
+   free：每个工具还能免费用几次。temp：按次买的和临时码还剩几次，换卡和线刷只有这一种 */
 const TEMP_NAMES = { partition: '换卡', saves: '存档', flash: '线刷' };
-const TEMP_ONCE = { partition: '先存到电脑再写新卡也是一次。', saves: '一次可以提取多个游戏。', flash: '只能刷一台主机。' };
-const NEED_CODE = { partition: '写卡要激活', flash: '写入要激活' };
+const TEMP_ONCE = { partition: '先存到电脑再写新卡也是一次。', saves: '一次可以提取多个游戏。', flash: '一次刷一台主机，30 天内再刷同一台不多扣。' };
+const BY_USE = { partition: '写卡按次收费', flash: '写入按台收费' };
 function paidNote(t, lic) {
-  if (!t.paid || lic.full || lic.error) return '';
-  const n = lic.free[t.id], text = lic.temp[t.id] ? `临时码还能用 ${lic.temp[t.id]} 次` : n === undefined ? NEED_CODE[t.id] || '要激活' : n ? `免费还剩 ${n} 次` : '免费次数已用完';
+  if (!t.paid || lic.full || lic.error || lic.set.includes(t.id)) return '';
+  const n = lic.free[t.id], text = lic.temp[t.id] ? `还能用 ${lic.temp[t.id]} 次` : n === undefined ? BY_USE[t.id] || '要激活' : n ? `免费还剩 ${n} 次` : '免费次数已用完';
   return `<span class="small faint">${text}</span>`;
 }
 const clockText = t => { const d = new Date(t * 1000); return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 function licenseText(l) {
   if (l.error) return ['没能读出激活状态', l.error];
   if (l.full) return ['已激活', l.code ? '全部工具永久可用，一共可以用在 2 台电脑上' : '全部工具永久可用'];
-  const codes = Object.keys(TEMP_NAMES).filter(id => l.temp[id]).map(id => `${TEMP_NAMES[id]} ${l.temp[id]} 次`), temp = codes.length ? `临时码还能用：${codes.join('、')}。` : '';
-  if (l.order) return ['等待确认付款', `订单 ${l.order}。${temp}`];
-  const paid = S.home.tools.filter(t => t.ready && t.paid), tools = paid.filter(t => t.id in l.free), never = paid.filter(t => !(t.id in l.free) && !l.temp[t.id]).map(t => t.name).join('、');
-  const need = never ? `${never}可以先检查，开始写入要激活。` : '';
+  const paid = S.home.tools.filter(t => t.ready && t.paid), names = list => list.map(t => t.name).join('、'), waiting = Object.values(l.orders);
+  const left = Object.keys(TEMP_NAMES).filter(id => l.temp[id]).map(id => `${TEMP_NAMES[id]} ${l.temp[id]} 次`), temp = left.length ? `还能用：${left.join('、')}。` : '';
+  if (waiting.length) return ['等待确认付款', `订单 ${waiting.join('、')}。${temp}`];
+  const tools = paid.filter(t => t.id in l.free), rest = paid.filter(t => !(t.id in l.free) && !l.temp[t.id] && !l.set.includes(t.id)), byUse = names(rest.filter(t => BY_USE[t.id])), other = names(rest.filter(t => !BY_USE[t.id]));
+  const need = (byUse ? `${byUse}可以先检查，开始写入按次收费。` : '') + (other ? `${other}要激活。` : '');
+  if (l.set.length) return ['已激活', `${names(paid.filter(t => l.set.includes(t.id)))}永久可用，一共可以用在 2 台电脑上。${temp}${need}`];
   if (!tools.length) return ['还没有激活', `${temp}${need}换包一直免费`];
   if (!tools.some(t => l.free[t.id])) return ['免费次数已用完', `${temp}${need}换包一直免费，其他工具激活后继续用`];
   return ['可以先免费试', `${temp}免费还剩：${tools.map(t => `${t.name} ${l.free[t.id]} 次`).join('、')}。做成了才算，失败、取消、还原都不算。${need}换包一直免费`];
@@ -149,7 +153,7 @@ function licenseCard(l) {
   const [title, text] = licenseText(l);
   return `<div class="lic"><div><strong style="font-weight:600">${esc(title)}</strong><div class="small muted">${esc(text)}</div></div>${licenseButtons(l)}</div>`;
 }
-const licenseButtons = l => l.full || l.error ? '' : `<button class="btn" data-lic="code">输入激活码</button><button class="btn pri" data-lic="buy">${l.order ? '查看订单' : '购买'}</button>`;
+const licenseButtons = l => l.full || l.error ? '' : `<button class="btn" data-lic="code">输入激活码</button><button class="btn pri" data-lic="buy">${Object.keys(l.orders).length ? '查看订单' : '购买'}</button>`;
 function bindLicense(root) { $$('[data-lic]', root).forEach(b => b.onclick = () => ({ code: enterCode, buy, copy: () => copyText(S.license.code) }[b.dataset.lic])()); }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); }
@@ -162,7 +166,7 @@ function enterCode() {
   sheet({
     title: '输入激活码', sm: true,
     body: `<input class="inp mono" id="lc" style="width:100%;flex:none" placeholder="NX- 或 XS- 开头" aria-label="激活码" spellcheck="false" autocomplete="off"><p class="small" id="lc-err" style="color:var(--red)" hidden></p><div id="lc-pcs"></div>
-      <p class="small muted">买断码激活全部工具。临时码只给一个工具用，能用一次。</p><p class="small muted">这台电脑的机器码<br><span class="mono sel" style="word-break:break-all">${esc(S.license.machine)}</span></p>`,
+      <p class="small muted">买断的激活码可以用在 2 台电脑上。按次的码只给一个工具用，做成了才扣。</p><p class="small muted">这台电脑的机器码<br><span class="mono sel" style="word-break:break-all">${esc(S.license.machine)}</span></p>`,
     foot: '<button class="btn" data-x>取消</button><button class="btn pri" id="lc-go">激活</button>',
     onOpen(el, close) {
       const input = el.querySelector('#lc'), go = el.querySelector('#lc-go'), err = el.querySelector('#lc-err'), pcs = el.querySelector('#lc-pcs');
@@ -172,7 +176,7 @@ function enterCode() {
         const r = await api.activate(input.value, replace || null);
         if (!document.body.contains(el)) return;
         go.disabled = false; go.textContent = '激活';
-        if (!r.error) { S.license = r; close(); redraw(); tell('激活成功', r.kind === 'temp' ? `${TEMP_NAMES[r.tool]}可以用一次，做成了才算，失败、取消都不算。${TEMP_ONCE[r.tool]}` : '全部工具都可以用了。'); return; }
+        if (!r.error) { S.license = r; close(); redraw(); tell('激活成功', r.kind === 'temp' ? gotUses(r.tool) : gotSet()); return; }
         err.textContent = r.error; err.hidden = false;
         if (r.reason === 'full') {
           pcs.innerHTML = `<div class="card">${r.devices.map((d, i) => `<div class="li"><div><strong>电脑 ${i + 1}</strong><span class="d">${clockText(d.since)} 绑定</span></div><button class="btn" data-pc="${esc(d.id)}">换掉这台</button></div>`).join('')}</div>`;
@@ -184,44 +188,82 @@ function enterCode() {
   });
 }
 
-/* 购买窗口：扫码付款、备注订单号、点「我已付款」。作者确认到账后这里自己就激活了，不用输激活码。 */
+const gotUses = tool => `${TEMP_NAMES[tool]}现在还能用 ${S.license.temp[tool]} 次。做成了才扣，失败、取消都不扣。${TEMP_ONCE[tool]}`;
+const gotSet = () => S.license.full ? '全部工具都可以用了。' : `${S.home.tools.filter(t => t.ready && t.paid && S.license.set.includes(t.id)).map(t => t.name).join('、')}都可以用了。`;
+const price = n => '¥' + (Number.isInteger(n) ? n : n.toFixed(2));
+/* 服务器上卖的一项怎么说。这个版本没有的工具不列出来，已经买断的也不再卖 */
+function itemText(item) {
+  const has = id => S.home.tools.find(t => t.id === id && t.ready && t.paid);
+  if (item.tools) {
+    const names = item.tools.map(has).filter(Boolean).map(t => t.name);
+    return names.length && !S.license.set.length ? { name: '买断', text: `${names.join('、')}，永久可用，可以用在 2 台电脑上` } : null;
+  }
+  if (!has(item.tool)) return null;
+  const unit = item.tool === 'flash' ? '台' : '次';
+  return { name: `${TEMP_NAMES[item.tool]} ${item.times} ${unit}`, text: item.times > 1 ? `平均每${unit}约 ${price(Math.round(item.price / item.times))}，没有期限` : '做成了才扣，失败、取消都不扣' };
+}
+
+/* 购买窗口：先选买哪一项，再扫码付款、备注订单号、点「我已付款」。作者确认到账后这里自己就激活或加上次数，不用输激活码。 */
 function buy() {
   sheet({
-    title: '购买全部工具', body: '<div class="row" id="buy"><i class="spin"></i><span class="muted">正在获取价格…</span></div>',
-    foot: '<button class="btn" data-x>关闭</button><button class="btn pri" id="paid" hidden>我已付款</button>',
+    title: '购买', body: '<div class="row" id="buy"><i class="spin"></i><span class="muted">正在获取价格…</span></div>',
+    foot: '<button class="btn" id="again" hidden>返回</button><button class="btn" data-x>关闭</button><button class="btn pri" id="paid" hidden>我已付款</button>',
     async onOpen(el, close) {
-      const paid = el.querySelector('#paid'), alive = () => document.body.contains(el) && sheetClose === close;
-      const [shop, first] = await Promise.all([api.shop(), api.order()]);
-      if (!alive()) return;
-      const box = el.querySelector('.sheet-b');
-      if (first.error) { box.innerHTML = `<p>${esc(first.error)}</p>`; return; }
-      const known = [['wechat', '微信'], ['alipay', '支付宝']], open = known.filter(([id]) => (first.qr || {})[id]), ways = open.length ? open : known, price = n => '¥' + n;
-      let order = first, way = ways[0][0];
-      const paint = () => {
-        const old = !shop.error && shop.sale != null && order.amount === shop.sale ? shop.price : null, claimed = order.state === 'claimed', qr = (order.qr || {})[way];
-        box.innerHTML = `<div class="buy"><div class="code">${qr ? `<img src="${esc(qr)}" alt="收款码">` : '<p>这个收款码暂时不能用，请换一种付款方式</p>'}</div><div class="info">
-          <div><div class="cost">${price(order.amount)}${old ? `<s>${price(old)}</s>` : ''}</div><div class="small muted" style="margin-top:4px">一次买断，可以用在 2 台电脑上${old && shop.sale_until ? `。优惠到 ${esc(shop.sale_until)}` : ''}</div></div>
-          ${ways.length > 1 ? `<div class="seg" id="way"><span class="th"></span>${ways.map(([id, name]) => `<button data-v="${id}">${name}</button>`).join('')}</div>` : `<div>请用${ways[0][1]}扫码付款</div>`}
-          <div><div class="small muted">付款时请在备注里写</div><div class="row"><span class="no">${esc(order.no)}</span><button class="btn txt" id="cp">复制</button></div></div>
-          ${claimed ? '<div class="wait" role="status"><i class="spin"></i><span>正在等作者核对付款。确认后会自动激活，可以先关掉这个窗口。</span></div>' : ''}
-          ${order.state === 'missing' ? `<div class="wait" role="status"><span>作者没查到这笔付款。请看看有没有付成功、备注写没写，再点一次「我已付款」${order.contact ? `，或者联系 ${esc(order.contact)}` : ''}。</span></div>` : ''}
-          ${order.pay_text ? `<p class="small muted" style="white-space:pre-wrap">${esc(order.pay_text)}</p>` : ''}${order.contact ? `<p class="small muted">遇到问题请联系 <span class="sel">${esc(order.contact)}</span></p>` : ''}</div></div>`;
-        if (ways.length > 1) seg(box.querySelector('#way'), way, v => { way = v; paint(); });
-        box.querySelector('#cp').onclick = () => copyText(order.no);
-        paid.hidden = claimed;
+      const box = el.querySelector('.sheet-b'), paid = el.querySelector('#paid'), again = el.querySelector('#again'), alive = () => document.body.contains(el) && sheetClose === close;
+      let turn = 0;                                       // 返回重选之后，上一项还在等的回答不再管
+      const choose = async () => {
+        const mine = ++turn;
+        paid.hidden = again.hidden = true;
+        const [shop, fresh] = await Promise.all([api.shop(), api.license_refresh()]);      // 之前说过付款的可能刚确认
+        if (!alive() || mine !== turn) return;
+        if (!fresh.error) { S.license = fresh; redraw(); }
+        const items = (shop.items || []).map(item => ({ ...item, say: itemText(item), waits: S.license.orders[item.id] })).filter(i => i.say);
+        const waits = Object.entries(S.license.orders).filter(([id]) => !items.some(i => i.id === id));       // 暂停购买时，说过付款的还能看
+        if (shop.error || !(items.length + waits.length)) { box.innerHTML = `<p>${esc(shop.error || shop.text || '现在还不能购买')}</p>`; return; }
+        box.innerHTML = `<div class="card">${items.map(i => `<div class="li"><div><strong>${esc(i.say.name)}</strong><span class="d">${esc(i.say.text)}${i.until ? `。优惠到 ${esc(i.until)}` : ''}</span></div><span class="amt">${price(i.price)}${i.was ? `<s>${price(i.was)}</s>` : ''}</span><button class="btn${i.waits ? '' : ' pri'}" data-item="${esc(i.id)}">${i.waits ? '等待确认' : '购买'}</button></div>`).join('')}
+          ${waits.map(([, no]) => `<div class="li"><div><strong>订单 ${esc(no)}</strong><span class="d">正在等作者核对付款</span></div></div>`).join('')}</div>${items.length ? '' : `<p class="small muted">${esc(shop.text || '')}</p>`}`;
+        $$('[data-item]', box).forEach(b => b.onclick = () => pay(items.find(i => i.id === b.dataset.item), b));
       };
-      const take = async next => {
-        if (next.error || !alive()) return;
-        const changed = next.state !== order.state; order = next;
-        if (next.state === 'done') {
-          S.license = await api.license(); redraw(); paid.hidden = true;
-          box.innerHTML = `<div class="row">${OK_MARK}<div><strong style="font-weight:600">激活成功</strong><div class="muted">全部工具都可以用了。</div></div></div><div><div class="small muted">在另一台电脑上用这个激活码，设置里也能看到</div><div class="row"><span class="mono sel" style="font-size:16px;font-weight:600">${esc(next.code)}</span><button class="btn txt" id="cp">复制</button></div></div>`;
-          box.querySelector('#cp').onclick = () => copyText(next.code);
-        } else if (next.state === 'closed') { box.innerHTML = '<p>这笔订单已经关闭，请重新打开购买窗口。</p>'; paid.hidden = true; } else if (changed) paint();
+      const pay = async (item, btn) => {
+        const mine = ++turn, here = () => alive() && mine === turn;
+        btn.disabled = true;
+        let order = await api.order(item.id);
+        if (!here()) return;
+        btn.disabled = false;
+        if (order.error) { box.innerHTML = `<p>${esc(order.error)}</p>`; again.hidden = false; return; }
+        again.hidden = false;
+        const known = [['wechat', '微信'], ['alipay', '支付宝']], open = known.filter(([id]) => (order.qr || {})[id]), ways = open.length ? open : known;
+        let way = ways[0][0];
+        const paint = () => {
+          const old = item.was && order.amount === item.price ? item.was : null, claimed = order.state === 'claimed', qr = (order.qr || {})[way];
+          box.innerHTML = `<div class="buy"><div class="code">${qr ? `<img src="${esc(qr)}" alt="收款码">` : '<p>这个收款码暂时不能用，请换一种付款方式</p>'}</div><div class="info">
+            <div><div class="cost">${price(order.amount)}${old ? `<s>${price(old)}</s>` : ''}</div><div class="small muted" style="margin-top:4px">${esc(item.say.name)}：${esc(item.say.text)}</div></div>
+            ${ways.length > 1 ? `<div class="seg" id="way"><span class="th"></span>${ways.map(([id, name]) => `<button data-v="${id}">${name}</button>`).join('')}</div>` : `<div>请用${ways[0][1]}扫码付款</div>`}
+            <div><div class="small muted">付款时请在备注里写</div><div class="row"><span class="no">${esc(order.no)}</span><button class="btn txt" id="cp">复制</button></div></div>
+            ${claimed ? `<div class="wait" role="status"><i class="spin"></i><span>正在等作者核对付款。确认后会自动${item.tools ? '激活' : '加上次数'}，可以先关掉这个窗口。</span></div>` : ''}
+            ${order.state === 'missing' ? `<div class="wait" role="status"><span>作者没查到这笔付款。请看看有没有付成功、备注写没写，再点一次「我已付款」${order.contact ? `，或者联系 ${esc(order.contact)}` : ''}。</span></div>` : ''}
+            ${order.pay_text ? `<p class="small muted" style="white-space:pre-wrap">${esc(order.pay_text)}</p>` : ''}${order.contact ? `<p class="small muted">遇到问题请联系 <span class="sel">${esc(order.contact)}</span></p>` : ''}</div></div>`;
+          if (ways.length > 1) seg(box.querySelector('#way'), way, v => { way = v; paint(); });
+          box.querySelector('#cp').onclick = () => copyText(order.no);
+          paid.hidden = claimed;
+        };
+        const take = async next => {
+          if (next.error || !here()) return;
+          const changed = next.state !== order.state; order = next;
+          if (next.state === 'done') {
+            S.license = await api.license(); redraw(); paid.hidden = true;
+            // 买断和 10 次包给出激活码：另一台电脑、换电脑时用。只有一次的用不上
+            const keep = !next.tool ? '在另一台电脑上用这个激活码，设置里也能看到' : next.times > 1 ? '以后换电脑，要用到这个码，请存好' : '';
+            box.innerHTML = `<div class="row">${OK_MARK}<div><strong style="font-weight:600">${next.tool ? '已到账' : '激活成功'}</strong><div class="muted">${esc(next.tool ? gotUses(next.tool) : gotSet())}</div></div></div>${keep ? `<div><div class="small muted">${keep}</div><div class="row"><span class="mono sel" style="font-size:16px;font-weight:600">${esc(next.code)}</span><button class="btn txt" id="cp">复制</button></div></div>` : ''}`;
+            if (keep) box.querySelector('#cp').onclick = () => copyText(next.code);
+          } else if (next.state === 'closed') { box.innerHTML = '<p>这笔订单已经关闭，请返回重新选。</p>'; paid.hidden = true; } else if (changed) paint();
+        };
+        paint();
+        paid.onclick = async () => { paid.disabled = true; const r = await api.claim(order.no); paid.disabled = false; if (r.error) toast(r.error); else { await take(r); S.license = await api.license(); redraw(); } };
+        while (here() && !['done', 'closed'].includes(order.state)) { await sleep(ORDER_POLL_MS); if (here()) await take(await api.order_state(order.no)); }
       };
-      paint();
-      paid.onclick = async () => { paid.disabled = true; const r = await api.claim(order.no); paid.disabled = false; if (r.error) toast(r.error); else { await take(r); S.license = await api.license(); redraw(); } };
-      while (alive() && !['done', 'closed'].includes(order.state)) { await sleep(ORDER_POLL_MS); if (alive()) await take(await api.order_state(order.no)); }
+      again.onclick = choose;
+      await choose();
     },
   });
 }
@@ -285,6 +327,7 @@ VIEW.settings = pg => {
   pg.innerHTML = `<div><h2>设置</h2><p class="lead">工具箱的设置。各工具的设置在各自的窗口里。</p></div>
     <div class="sec">外观</div><div class="card"><div class="li"><div><strong>主题</strong><span class="d">工具窗口下次打开时生效</span></div><div class="seg" id="theme"><span class="th"></span><button data-v="auto">自动</button><button data-v="light">浅色</button><button data-v="dark">深色</button></div></div></div>
     <div class="sec">激活</div><div class="card" id="setlic"></div>
+    <div class="sec">关掉工具后保留 <span>没打开的，关掉那个工具时会自动删掉</span></div><div id="keeps" style="display:grid;gap:10px"></div>
     <div class="sec">关于</div><div class="card"><div class="li"><div><strong>NS 工具箱 ${esc(S.home ? S.home.version : '')}</strong><span class="d" id="vnote">${S.update && S.update.newer ? `有新版本 ${esc(S.update.latest)}` : S.update ? '已经是最新版本' : ''}</span></div><button class="btn" id="vcheck">${S.update && S.update.newer ? '查看更新' : '检查更新'}</button></div></div>`;
   api.license().then(l => {
     S.license = l;
@@ -292,6 +335,17 @@ VIEW.settings = pg => {
     const [title, text] = licenseText(l);
     $('#setlic').innerHTML = `<div class="li"><div><strong>${esc(title)}</strong><span class="d">${esc(text)}</span></div>${licenseButtons(l)}</div>${l.code ? `<div class="li"><div><strong>激活码</strong><span class="d mono sel">${esc(l.code)}</span></div><button class="btn" data-lic="copy">复制</button></div>` : ''}`;
     bindLicense($('#setlic'));
+  });
+  api.keeps().then(groups => {
+    if (!document.body.contains(pg)) return;
+    $('#keeps').innerHTML = groups.map(g => `<div class="card">${g.items.map((i, n) => `<div class="li">${n ? '<span class="gi" style="background:none"></span>' : appIcon(g.icon, true)}<div><strong>${esc(g.name)} · ${esc(i.name)}</strong><span class="d">${esc(i.note)}${i.mb >= 0.1 ? ` · 现在占 ${i.mb >= 1024 ? (i.mb / 1024).toFixed(1) + ' GB' : i.mb + ' MB'}` : ''}</span></div><button class="sw" role="switch" aria-checked="${!!i.on}" data-tool="${esc(g.id)}" data-key="${esc(i.key)}" aria-label="保留${esc(g.name)}的${esc(i.name)}"></button></div>`).join('')}</div>`).join('')
+      + '<p class="small muted">备份、导出的存档、没做完的记录和激活信息一直会留着，不用在这里设。</p>';
+    $$('[data-key]', pg).forEach(b => b.onclick = async () => {
+      const on = b.getAttribute('aria-checked') !== 'true';
+      b.setAttribute('aria-checked', on);
+      const r = await api.set_keep(b.dataset.tool, b.dataset.key, on);
+      if (r.error) { b.setAttribute('aria-checked', !on); toast(r.error); }
+    });
   });
   seg($('#theme'), S.theme, async v => { S.theme = v; applyTheme(v); await api.set_setting('theme', v); });
   $('#vcheck').onclick = async e => {
@@ -362,7 +416,7 @@ window.addEventListener('pywebviewready', async () => {
   draw();
   // 关着的时候订单可能已经确认了，悄悄问一次
   // 从工具窗口回来，免费次数可能变了
-  window.addEventListener('focus', async () => { const l = await api.license(); if (!l.error && !sheetClose && JSON.stringify(l) !== JSON.stringify(S.license)) { S.license = l; redraw(); } });
+  window.addEventListener('focus', async () => { const l = await (Object.keys(S.license?.orders || {}).length ? api.license_refresh() : api.license()); if (!l.error && !sheetClose && JSON.stringify(l) !== JSON.stringify(S.license)) { S.license = l; redraw(); } });
   api.license_refresh().then(l => { if (!l.error && JSON.stringify(l) !== JSON.stringify(S.license)) { S.license = l; if (!sheetClose) redraw(); } });
   // 启动时悄悄查一次更新，有新版就在首页顶上提示
   const found = await api.check_update();

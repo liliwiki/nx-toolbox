@@ -69,7 +69,7 @@ VIEW.snaps = async pg => {
   const paint = data => {
     if (!document.body.contains(pg)) return;
     $('#snl').innerHTML = data.items.length ? data.items.map(s => `<div class="li" data-id="${s.id}">${tile('clock', '#ff9500')}<div><strong>${esc(s.title)}</strong><span class="d">${s.time} · ${s.files} 个文件 · ${s.mb} MB · 来自 ${esc(s.sd)}</span></div><button class="btn txt" data-d>删除</button><button class="btn" data-r>恢复</button></div>`).join('') : '<div class="li"><div><span class="d">还没有快照。</span></div></div>';
-    $('#snt').textContent = `${data.items.length} 个快照，共 ${data.mb} MB，最多保留 ${data.max} 个`; $('#sna').disabled = !data.items.length;
+    $('#snt').textContent = `${data.items.length} 个快照，共 ${data.mb} MB，${data.kept ? `最多保留 ${data.max} 个` : '关掉换包后只留最近的'}`; $('#sna').disabled = !data.items.length;
     $$('[data-d]', pg).forEach(b => b.onclick = async () => {
       const s = data.items.find(x => x.id === b.closest('.li').dataset.id);
       if (!await ask({ title: '删除这个快照？', danger: true, ok: '删除', body: `「${esc(s.title)}」（${s.time}，${s.files} 个文件）删除后，里面的文件就无法恢复了。` })) return;

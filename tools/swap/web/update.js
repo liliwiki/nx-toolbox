@@ -18,7 +18,7 @@ VIEW.update = pg => {
   }
   const c = S.card;
   pg.innerHTML = `<div class="hero" id="hero"></div>
-    <div class="card dev">${tile('sd', '#0a84ff')}<div class="who"><strong>${esc(c.label)}</strong><span class="small muted">${esc(c.letter)}${c.fs ? ' · ' + esc(c.fs) : ''}</span>${c.place ? `<span class="small muted" style="display:block">${esc(c.place)}</span>` : ''}</div>
+    <div class="card dev">${tile('sd', '#0a84ff')}<div class="who"><strong>${esc(c.label)}</strong><span class="small muted">${esc(c.letter)}${c.fs ? ' · ' + esc(c.fs) : ''}</span>${c.place ? `<span class="small muted" style="display:block">${esc(c.place)}</span>` : ''}<span class="small muted" style="display:block" id="emu" hidden></span></div>
       <div class="use"><div class="meter"><b id="mt"></b></div><div class="small faint" style="margin-top:4px" id="mtt"></div></div>
       <button class="btn" id="ej2">${ic('eject', 15)}安全弹出</button><button class="btn" id="chg">换一张卡</button></div>
     <div id="groups" style="display:contents"></div>`;
@@ -29,11 +29,13 @@ VIEW.update = pg => {
   if (S.phase === 'done') paintDone(); else paintHero();
 };
 
-/* 存储卡那一栏的已用和剩余空间 */
+/* 存储卡那一栏的已用和剩余空间，还有虚拟系统的版本（认不出来就不显示） */
 function paintDevice() {
   const c = S.card, el = $('#mtt'); if (!el || !c) return;
   const text = `可用 ${c.free_gb} GB，共 ${c.total_gb} GB`, pct = c.total_gb ? Math.round(c.used_gb / c.total_gb * 100) : 0;
   if (el.textContent !== text) el.textContent = text;
+  const emu = $('#emu'), now = S.emu && S.emu.version;
+  emu.hidden = !now; emu.textContent = now ? `虚拟系统 ${now}` : '';
   requestAnimationFrame(() => requestAnimationFrame(() => $('#mt') && ($('#mt').style.width = pct + '%')));
 }
 
@@ -54,6 +56,8 @@ function countLine(del, ins, has, ids) {
   return [del || !has ? `清掉 ${b('d', 'n-d', del)} 个旧文件` : '', has ? `装入 ${b('i', 'n-i', ins)} 个${del ? '新' : ''}文件` : ''].filter(Boolean).join('，');
 }
 
+/* 整合包的大气层还不支持虚拟系统现在的版本 */
+const tooNew = () => S.emu && S.emu.too_new && (S.source.kind === 'online' || S.source.kind === 'local');
 function paintHero() {
   const h = $('#hero'); if (!h || S.phase !== 'ready') return;
   $('#page').classList.remove('locked');
@@ -73,6 +77,7 @@ function paintHero() {
   const warn = !c.looks_like_sd ? '这个位置不像 Switch 存储卡，请确认选对了'
     : S.plan && !S.plan.card_mode ? '这里不是可移动存储卡，只写入整合包里的文件，不清理别的' : '';
   h.innerHTML = `<div class="head"><div class="head-t">${warn ? `<div class="eyebrow warn">${warn}</div>` : ''}${head}
+    ${tooNew() && !S.sourceBusy ? `<p class="lead warn">你的虚拟系统是 ${S.emu.version}，这个整合包还不支持，换了很可能进不去。</p>` : ''}
     ${t ? `<p class="sumline">${mode === 'extras' ? extrasLine(S.plan.extras, true) : countLine(t.delete, t.install, has, true) + extrasLine(S.plan.extras)}。${t.delete ? '白名单里的内容保留。' : ''}</p>` : ''}
     <div class="row" id="act"><button class="btn pri big" id="go" data-main ${S.sourceBusy || !t || (!s.error && !t.delete && !t.install && !t.extras) ? 'disabled' : ''}>${goText}</button>
       <button class="src" id="src" data-menu aria-haspopup="true">整合包：${srcName}${ic('down', 14)}</button><button class="btn txt" id="rules" ${S.plan ? '' : 'disabled'}>规则</button></div>
@@ -103,6 +108,8 @@ function pillRun(stage) {
 
 async function start() {
   const plan = S.plan, has = S.source.kind === 'online' || S.source.kind === 'local', t = plan.totals;
+  await loadEmu();                                 // 刚插上就点了开始：等版本读出来，该提醒的不漏掉
+  if (!S.card || S.phase !== 'ready' || S.plan !== plan) return;
   const m = MODE[plan.mode], snap = S.opts.snapshot && t.backup;
   const off = plan.groups.filter(g => g.kind !== 'clear' && !g.fixed && g.checked !== 'true').map(g => g.name);
   const lost = plan.groups.find(g => g.id === 'unknown' && g.checked !== 'true' && !g.fixed);
@@ -110,6 +117,7 @@ async function start() {
   // 每次开始前都确认一遍位置和数量，免得选错了盘
   const ok = await ask({ title: m.ask, danger: true, ok: t.delete ? m.okDel : m.ok,
     body: `位置：${where}<br>${plan.card_mode ? '' : '这里不是可移动存储卡，只覆盖整合包里的文件，白名单以外的也不清理。<br>'}`
+      + `${tooNew() ? `<b style="color:var(--red)">虚拟系统现在是 ${S.emu.version}，这个整合包最高支持 ${S.source.hos}，换完很可能进不去虚拟系统。</b>建议等整合包更新了再换。<br>` : ''}`
       + `会${plan.mode === 'extras' ? extrasLine(plan.extras, true) : countLine(t.delete, t.install, has, false) + extrasLine(plan.extras)}。`
       + `${lost ? `<br>其中有<b>认不出来的软件</b>（${lost.checked === 'mixed' ? lost.text : `${lost.count} 项`}），可能是很小的游戏，想留的先在列表里勾上。` : ''}`
       + `${off.length && t.delete ? `<br>没有全部保留：<b>${off.join('、')}</b>。` : ''}${!has && t.delete ? '<br>大气层本身也会被清掉，之后要再装一次整合包才能开机。' : ''}`

@@ -4,6 +4,30 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-29
+
+### Added
+
+- Saves can be taken from files, without a card: a separate USER partition (also split into parts, with SYSTEM next to it for user names), saves copied out of USER, saves from the card's `Nintendo\save` folder, and backups that are already decrypted. Pick files or a folder, or drop them on the window; the kind is recognised automatically. When a key is missing, the page says which one.
+- Flashing can make BOOT0 and BOOT1 on their own, without flashing the system again, to restore in hekate. It is free.
+- Swap shows the system version of the emuMMC and warns before starting when the package does not support it.
+- Settings has a "keep after closing" section with separate switches for each tool, showing the space each item takes.
+
+### Changed
+
+- Card migration and flashing are bought per use, one or ten at a time. Beautify and saves are bought together once and work on two computers. The purchase window lists every item with its price, and the uses arrive on their own once the payment is confirmed. Everything bought before keeps working for all tools without a limit.
+- Flashing the same console again within 30 days of a successful write is not counted.
+- The tools show how many uses are left.
+- The flashing pages are redesigned.
+- Closing a tool deletes the files it made and no longer needs: downloaded packages, firmware and layouts, extracted files, finished records, and all snapshots but the latest. Unfinished work, backups, keys and extracted saves stay. What a crash left behind is removed the next time the tool opens.
+- A card saved to the computer for migration is deleted on closing once the new card is written and verified.
+- After a successful flash, one click on "the console boots" deletes the flashing files.
+
+### Fixed
+
+- Swap no longer mistakes files that come with other packages for the installed extras "fix game errors", "update lists online" and "repair the shop's mainland source", and no longer puts them back on its own. They are hidden for packages without the online menu.
+- Items at the top left of the second flashing step no longer overlap.
+
 ## [0.5.1] - 2026-12-26
 
 ### Added
@@ -162,6 +186,8 @@ A rewrite.
 - Separate English and Simplified Chinese project documentation.
 - Contribution guidelines, security policy, Issue templates, and Pull Request template.
 
+[0.5.2]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.5.2
+[0.5.1]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.5.1
 [0.5.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.5.0
 [0.4.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.4.0
 [0.3.0]: https://github.com/liliwiki/nx-toolbox/releases/tag/v0.3.0

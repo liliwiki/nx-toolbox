@@ -5,7 +5,7 @@
 .hero{position:relative}
 .eyebrow{font-size:14px;font-weight:600;color:var(--link);margin-bottom:6px}
 .sumline{margin-top:6px}
-.eyebrow.warn{color:var(--orange)}
+.eyebrow.warn,.lead.warn{color:var(--orange)}
 .ver{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .ver .old{color:var(--faint);font-weight:500}
 .ver svg{color:var(--faint);animation:nudge 2.4s var(--ease) infinite}

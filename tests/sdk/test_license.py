@@ -177,7 +177,7 @@ class Free(Case):
         self.start().done()
         self.assertEqual([u[1] for u in uses.values()], ["done"])
         self.assertIn("免费次数已经用完", self.refused())
-        self.assertEqual(license.state()["free"], {"beautify": 3, "saves": 0})
+        self.assertEqual(license.state()["free"], {"beautify": 3, "saves": 0, "games": 1})
         self.start("beautify").done()
         self.assertEqual(license.free_left("beautify"), {"left": 2})
 
@@ -294,6 +294,38 @@ class Full(Case):
         self.assertEqual((answer["error"], answer["reason"], answer["devices"]), ("满了", "full", [{"id": "d"}]))
 
 
+BOUGHT = lambda **how: sign(kind="set", id="2", machine=HERE, expires=None, tools=["beautify", "saves"], **how)  # noqa: E731
+
+
+class Set(Case):
+    """新的买断：只包含授权里写着的工具，换卡和线刷另外按次收费。"""
+
+    def test_covers_only_its_tools(self):
+        self.answers["activate"] = {"ticket": BOUGHT()}
+        state = license.activate("NX-2222-3333-4444")
+        self.assertEqual((state["kind"], state["full"], state["set"], state["code"]), ("set", False, ["beautify", "saves"], "NX-2222-3333-4444"))
+        self.assertEqual(self.calls[-1][1]["v"], 2)
+        self.answers.clear()
+        for tool in ("beautify", "saves"):
+            self.assertFalse(self.start(tool, need_code="要码").id)
+            self.assertEqual(license.free_left(tool), {"full": True})
+        self.assertIn("要联网核对", self.refused("partition"))
+        self.assertIsNotNone(license.start_flash(["c1"])[1])
+
+    def test_same_console_again_is_not_counted(self):
+        self.answers["free"] = lambda body: {"ticket": sign(kind="free", id="", machine=HERE, nonce=body["nonce"], uses={}, again=body.get("consoles") == ["c1"])}
+        self.assertTrue(license.free_left("flash", ["c1"])["again"])
+        self.assertNotIn("again", license.free_left("flash", ["c2"]))
+        self.assertNotIn("again", license.free_left("flash"))
+
+    def test_revoked_alone(self):
+        license._keep(BOUGHT())
+        license._keep(sign(kind="full", id="1", machine=HERE, expires=None))
+        self.answers["check"] = lambda body: {"state": "revoked", "ticket": sign(kind="revoked", id="2")} if body["id"] == "2" else {"state": "ok"}
+        state = license.refresh()
+        self.assertEqual((state["full"], state["set"]), (True, []))
+
+
 class Temp(Case):
     """临时码：给一个工具多用一次。"""
 
@@ -339,15 +371,16 @@ class Temp(Case):
 
     def test_code_is_for_one_tool(self):
         self.enter("saves")
-        self.assertIn("要先激活", license.start_flash(["c1"])[1]["error"])
+        self.assertIn("按台收费", license.start_flash(["c1"])[1]["error"])
 
     def test_swap_has_no_free_use(self):
-        support.uses.reset(partition=0)
-        self.assertIn("要先激活", self.refused("partition"))
+        support.uses.reset(partition=0, system=0)
+        self.assertIn("按次收费", self.refused("partition"))
+        self.assertIn("要先激活", self.refused("system"))
         self.assertEqual(license.free_left("partition"), {"left": 0})
         self.enter("partition")
         self.start("partition").done()
-        self.assertIn("要先激活", self.refused("partition"))
+        self.assertIn("按次收费", self.refused("partition"))
 
     def test_flash_interrupted_and_finished_later_counts_once(self):
         self.enter("flash")
@@ -386,14 +419,41 @@ class Temp(Case):
 
 class Orders(Case):
     def test_claiming_does_not_activate_confirming_does(self):
-        self.answers["order"] = {"no": "12345", "state": "open", "amount": 39}
-        self.answers["claim"] = {"no": "12345", "state": "claimed", "amount": 39}
-        license.order()
+        self.answers["order"] = {"no": "12345", "state": "open", "amount": 29, "item": "set"}
+        self.answers["claim"] = {"no": "12345", "state": "claimed", "amount": 29, "item": "set"}
+        license.order("set")
+        self.assertEqual((self.calls[-1][1]["item"], license.state()["orders"]), ("set", {}), "没说付过款不算在等")
         license.claim("12345")
-        self.assertEqual((license.state()["full"], license.state()["order"]), (False, "12345"))
-        self.answers["orderstate"] = {"no": "12345", "state": "done", "code": "NX-2222-3333-4444", "ticket": sign(kind="full", id="1", machine=HERE, expires=None)}
+        self.assertEqual((license.state()["set"], license.state()["orders"]), ([], {"set": "12345"}))
+        self.answers["orderstate"] = {"no": "12345", "state": "done", "item": "set", "code": "NX-2222-3333-4444", "ticket": BOUGHT()}
         state = license.refresh()                         # 工具箱关着的时候确认的，下次打开就激活
-        self.assertEqual((state["full"], state["order"], state["code"]), (True, None, "NX-2222-3333-4444"))
+        self.assertEqual((state["full"], state["set"], state["orders"], state["code"]), (False, ["beautify", "saves"], {}, "NX-2222-3333-4444"))
+
+    def test_bought_uses_arrive_and_other_orders_keep_waiting(self):
+        for no, item in (("11111", "flash10"), ("22222", "set"), ("33333", "partition")):
+            self.answers["order"] = self.answers["claim"] = {"no": no, "state": "open" if no == "33333" else "claimed", "amount": 1, "item": item}
+            license.order(item)
+        self.assertEqual(license.state()["orders"], {"flash10": "11111", "set": "22222"})
+
+        def answer(body):
+            if body["no"] != "11111":
+                return {"no": body["no"], "state": "claimed" if body["no"] == "22222" else "open", "item": "set" if body["no"] == "22222" else "partition"}
+            return {"no": "11111", "state": "done", "item": "flash10", "tool": "flash", "times": 10, "code": "XS-2222-3333",
+                    "ticket": sign(kind="free", id="", machine=HERE, nonce=body["nonce"], uses={"flash": {"used": 0, "limit": 0, "temp": 10}})}
+        self.answers["orderstate"] = answer
+        state = license.refresh()
+        self.assertEqual((state["temp"]["flash"], state["orders"], state["code"]), (10, {"set": "22222"}, ""))
+        self.later(9 * DAY)                                # 没说付过款的，过几天不再问；说过的一直问
+        license.refresh()
+        self.assertEqual(list(license._orders()), ["22222"])
+        self.answers["orderstate"] = license.LicenseError("找不到", "unknown")
+        self.assertEqual(license.refresh()["orders"], {})
+
+    def test_order_left_by_an_older_version(self):
+        license._note(order="12345")
+        self.answers["orderstate"] = {"no": "12345", "state": "done", "item": None, "code": "NX-2222-3333-4444", "ticket": sign(kind="full", id="1", machine=HERE, expires=None)}
+        state = license.refresh()
+        self.assertEqual((state["full"], state["orders"]), (True, {}))
 
 
 class Server(unittest.TestCase):

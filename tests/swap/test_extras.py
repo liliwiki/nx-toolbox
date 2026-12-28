@@ -152,6 +152,12 @@ package_source './download/package.ini'
 ;mode=forwarder
 package_source './Del/package.ini'
 
+[游戏修复]
+[*修复游戏报错问题]
+;mini=true
+;mode=forwarder
+package_source './DownGrade/gamedebug.ini'
+
 [相册修改]
 [修复商店国内源]
 ;mini=true
@@ -160,6 +166,16 @@ set-ini-val '/config/sphaira/appstoreAPI.ini' 'appstore' 'store_active' 1
 [打开时间同步插件]
 try:
 open /switch/.overlays/QuickNTP.ovl
+"""
+
+GAMEDEBUG_INI = """[开始修复]
+;mini=true
+try:
+del /SaltySD/exceptions.txt
+download '{base}/plugin/debug.zip' /config/ultra/downloads.zip
+unzip /config/ultra/downloads.zip /
+del /config/ultra/
+reboot
 """
 
 ATMOSPHERE_INI = """[更新大气层]
@@ -176,7 +192,7 @@ def make_menu(base: str, dead: str) -> bytes:
     with zipfile.ZipFile(buf, "w") as z:
         for name, text in {"More/package.ini": ONLINE_ROOT_INI, "More/download/package.ini": ENTRY_INI, "More/download/Gamepatches/package.ini": GAMEPATCHES_INI,
                            "More/download/amiibo/package.ini": AMIIBO_INI, "More/download/FPSLocker/package.ini": FPS_INI,
-                           "More/download/list/package.ini": LIST_INI,
+                           "More/download/list/package.ini": LIST_INI, "More/DownGrade/gamedebug.ini": GAMEDEBUG_INI,
                            "More/download/atmosphere/package.ini": ATMOSPHERE_INI}.items():
             z.writestr(name, text.format(base=base, dead=dead))
     return buf.getvalue()
@@ -187,6 +203,11 @@ def make_zip(path: Path, files: dict) -> None:
     with zipfile.ZipFile(path, "w") as z:
         for name, data in files.items():
             z.writestr(name, data)
+
+
+# 签名补丁：很多整合包都自带，「修复游戏报错」下载的也是它
+SIGPATCH = ["atmosphere/contents/420000000000000B/exefs.nsp", "atmosphere/contents/420000000000000B/flags/boot2.flag",
+            "atmosphere/contents/420000000000000B/toolbox.json", "config/sys-patch/config.ini"]
 
 
 class _Quiet(SimpleHTTPRequestHandler):
@@ -225,6 +246,7 @@ class Web:
         make_zip(self.dir / "plugin/amiibo1.zip", {"emuiibo/amiibo/Mario/amiibo.json": "{}",
                                                    "emuiibo/amiibo/Mario/amiibo.flag": ""})
         make_zip(self.dir / "fpslocker.zip", {"SaltySD/plugins/FPSLocker/patches/0100/a.yaml": "fps"})
+        make_zip(self.dir / "plugin/debug.zip", {n: "repair" for n in SIGPATCH + ["SaltySD/exceptions.txt"]})
         (self.dir / "whitelist.txt").write_text("JKSV\n", encoding="utf-8")
         (self.dir / "blacklist.txt").write_text("config/old\n", encoding="utf-8")
         (self.dir / "atmosphere.zip").write_bytes(b"x")
@@ -990,7 +1012,7 @@ class InstallTest(unittest.TestCase):
         self.assertFalse(listing["settings"], "卡上没有「大气层设置」，只有下载内容")
         groups = {g["name"]: [i["title"] for i in g["items"]] for g in listing["groups"]}
         self.assertEqual(groups, {"额外功能下载": ["游戏通用补丁", "amiibo", "FPS补丁", "在线更新黑白名单", "防炸大气层保险"],
-                                  "游戏和相册": ["修复商店国内源"]},
+                                  "游戏和相册": ["修复游戏报错", "修复商店国内源"]},
                          "「点这刷新一下」「打开时间同步插件」「在线更新大气层」不算")
         self.assertEqual(listing["skipped"], [])
         self.assertEqual(listing["missing"], ["删除应用"], "菜单里有入口、指向的页不在；大型游戏文件下载不提")
@@ -1064,6 +1086,61 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(state["result"]["extras"], ["FPS补丁"], "amiibo 在白名单里，清不掉，不用重装")
         self.assertEqual((self.root / "SaltySD/plugins/FPSLocker/patches/0100/a.yaml").read_text(), "fps")
         self.assertEqual((self.root / "emuiibo/amiibo/Mario/amiibo.json").read_text(), "old mario")
+
+    def foreign_package(self, files=()) -> Path:
+        """别家的整合包：没有「在线下载」菜单。"""
+        archive = support.temp_dir(self, "nxextras_pkg_") / "package.zip"
+        make_zip(archive, {"atmosphere/package3": b"PK31" + bytes(60), "bootloader/hekate_ipl.ini": "[new]",
+                           **{f: "theirs" for f in files}})
+        return archive
+
+    def test_repairs_never_put_back(self):
+        """签名补丁、名单、商店设置很多包都自带：不当成装过「修复游戏报错」这些，换包也不装回，不会盖掉新包自己的。"""
+        for name in SIGPATCH + ["SaltySD/exceptions.txt", "atmosphere/whitelist.txt", "atmosphere/blacklist.txt", "whitelist.txt",
+                                "config/sphaira/appstoreAPI.ini"]:
+            write(self.root, name, "old")
+        api._save(user={})          # 照平常的规则清理，旧的都会清掉
+        items = flat(api.extras(self.card, reload=True))
+        self.assertEqual([t for t in extras.ONE_OFF if items[t]["have"]], [])
+        self.assertEqual(api.use_source("local", str(self.foreign_package(SIGPATCH[:2])))["kind"], "local")
+        api.extras(self.card)
+        plan, started, state = self.run_plan()
+        self.assertFalse([t for t in plan["extras"] if "装回" in t], plan["extras"])
+        self.assertEqual(state["result"]["extras"], [])
+        self.assertEqual((self.root / SIGPATCH[0]).read_text(), "theirs")
+        self.assertFalse((self.root / "SaltySD/exceptions.txt").exists())
+
+    def test_repair_done_when_picked(self):
+        self.pick("修复游戏报错")
+        plan, started, state = self.run_plan()
+        self.assertEqual(state["result"]["extras"], ["修复游戏报错"])
+        self.assertEqual((self.root / SIGPATCH[0]).read_text(), "repair")
+
+    def test_other_packages_hide_own_items(self):
+        """整合包和卡上都没有「在线下载」菜单：不列只对带菜单的包有用的，以前勾过的也不做；amiibo 这些照常。"""
+        from test_swap import wait
+        self.addCleanup(setattr, extras, "MENU_URL", extras.MENU_URL)
+        extras.MENU_URL = self.web.base + "/my.zip"
+        self.pick("修复游戏报错", "amiibo")
+        (self.root / "switch/.packages/More/package.ini").unlink()
+        titles = set(flat(api.extras(self.card)))
+        self.assertFalse(titles & extras.OWN_ONLY)
+        self.assertLessEqual({"amiibo", "FPS补丁", "游戏通用补丁"}, titles)
+        self.assertTrue(api.extras_install(self.card).get("ok"))
+        self.assertEqual(wait()["result"]["extras"], ["amiibo"])
+        self.assertEqual(api.use_source("local", str(self.foreign_package()))["kind"], "local")
+        self.assertFalse(set(flat(api.extras(self.card))) & extras.OWN_ONLY)
+        plan, started, state = self.run_plan()
+        self.assertEqual((plan["extras"], state["result"]["extras"]), (["amiibo"], ["amiibo"]))
+        self.assertFalse((self.root / SIGPATCH[0]).exists())
+        # 换成带菜单的包，又有了；7z 读不到菜单里的地址，看有没有那个文件
+        own = support.temp_dir(self, "nxextras_pkg_") / "package.zip"
+        make_zip(own, {"atmosphere/package3": b"PK31" + bytes(60),
+                       "switch/.packages/More/package.ini": MORE_INI.format(base=self.web.base)})
+        api.use_source("local", str(own))
+        self.assertLessEqual(extras.OWN_ONLY, set(flat(api.extras(self.card))))
+        api._listing.menu_url = None
+        self.assertLessEqual(extras.OWN_ONLY, set(flat(api.extras(self.card))))
 
     def test_download_failure_leaves_card_alone(self):
         self.pick("amiibo")

@@ -46,10 +46,10 @@ The built-in lists are in [tools/swap/data](tools/swap/data).
 
 The installer also contains card migration, beautify, saves and flashing. They are closed source and not part of this repository. Package swap stays free.
 
-- **Card migration**: moves an old card to a new one as it is and copies only the used parts of an emuMMC. Checking is free, writing the new card needs activation
-- **Beautify**: replaces boot screens, the hekate background and icons, and themes with your images. Three free writes without activation
-- **Saves**: takes game saves out of an emuMMC, the console's internal storage or a `rawnand.bin`, even when the system no longer starts. The saves of one game are free without activation
-- **Flash**: rebuilds the genuine system from the console's own keys and backup plus official firmware. Preparing and checking is free, writing to the console needs activation
+- **Card migration**: moves an old card to a new one as it is and copies only the used parts of an emuMMC. Checking is free, writing the new card is paid per use
+- **Beautify**: replaces boot screens, the hekate background and icons, and themes with your images. Three writes are free, after that it is bought once together with Saves
+- **Saves**: takes game saves out of an emuMMC, the console's internal storage or a `rawnand.bin`, even when the system no longer starts. Also reads a USER partition or save files you already copied, without a card. The saves of one game are free, after that it is bought once together with Beautify
+- **Flash**: rebuilds the genuine system from the console's own keys and backup plus official firmware. Preparing and checking is free, writing to a console is paid per console; flashing the same one again within 30 days is not charged
 
 Saves and Flash put [NX_Extract](https://github.com/liliwiki/nx-extract) on the card to get the keys and the backup on the console. It is a separate open-source program (GPLv2) that only reads the console's internal storage.
 
@@ -118,7 +118,7 @@ This program does not collect or send personal data. It contacts the network onl
 - Download line: anything from `download.liliwiki.com` may come from its overseas line `https://global-download.liliwiki.com/` instead. To choose, the toolbox asks `https://global-download.liliwiki.com/api/line/region` which country the connection comes from (the same check the download site's own page makes) and times one request to the direct server.
 - Add-ons and app store (Swap): opening the add-ons page downloads the package's online menu, and opening the app store reads its app list, icons and screenshots, both from `https://download.nswiki.cn/`. Downloads you tick and apps you install come from the addresses named there.
 - Layout store (Beautify): when you open the layout list, it downloads `https://download.liliwiki.com/toolbox/themezer-layouts.zip` (a mirror of the Themezer community layouts) and keeps it on the computer; after that it only asks the same address every few hours whether the file changed.
-- Activation, purchase and free uses (every tool except package swap): when you open such a tool, start a write, buy or enter a code, it sends `https://download.liliwiki.com/api/license/` two hashes made from the mainboard and Windows ids (the ids cannot be recovered from them), which tool is used, whether it succeeded, and the code or order number you entered. Nothing is sent if you only use package swap.
+- Activation, purchase and free uses (every tool except package swap): when you open such a tool, start a write, buy or enter a code, it sends `https://download.liliwiki.com/api/license/` two hashes made from the mainboard and Windows ids (the ids cannot be recovered from them), which tool is used, whether it succeeded, the code or order number you entered, and which item you are buying. When you check a console for flashing and write to it, hashes made from its eMMC and certificate numbers are sent too, to recognise the same console again. Nothing is sent if you only use package swap.
 - When WebView2 is missing, it opens Microsoft's download link in your browser if you agree.
 
 ## License and third-party content

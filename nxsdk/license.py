@@ -3,7 +3,9 @@
 授权是服务器签过名的一小段文字，工具箱里只有公钥，改动任何一个字签名就对不上。存在 %ProgramData%\\NXToolbox\\license，
 这台电脑的每个账户都读得到（换卡、线刷提权后可能换成另一个账户在跑）。规矩在 server/rules.js：
 
-- 买断（full）    绑 2 台电脑，永久。激活后不用联网。
+- 买断（set）     美化、存档、游戏、版本工具，绑 2 台电脑，永久。激活后不用联网。授权里写着包含哪些工具。
+- 以前的买断（full） 2026 年 12 月以前卖的，全部工具都不限次。
+- 按次买的         换卡、线刷，1 次或 10 次。付款确认后次数记在服务器上，和临时码是一回事，这里都叫 temp。
 - 免费次数（free） 记在服务器上，这里存的只拿来显示。每次开始都要联网占一次，做成了记下，没做成退回。
 - 临时码（XS-）    给一个工具（换卡、存档或线刷）多用一次，也记在服务器上，和免费次数一样占、一样退。存档一次可以选多个游戏；
                    线刷一次只能刷一台主机，写到一半先占着（hold），写完用 spend()、恢复原样用 give_back() 了结。
@@ -43,12 +45,15 @@ DAY = 86400
 CHECK_EVERY = 7 * DAY
 TIMEOUT = 10
 HOW = "回到工具箱首页，可以购买或输入激活码。"
-FREE = {"beautify": 3, "saves": 1}                         # 还没问过服务器时照这个显示，以服务器的为准。换卡和线刷没有免费次数
+RULES = 2                                                  # 告诉服务器这个版本认得新的买断码
+FREE = {"beautify": 3, "saves": 1, "games": 1}             # 还没问过服务器时照这个显示，以服务器的为准。换卡和线刷没有免费次数
 OVER = "免费次数已经用完。" + HOW
 NEED = "要先激活才能开始。" + HOW
-NEED_NET = "免费次数和临时码记在服务器上，每次开始前要联网核对。现在连不上，请检查网络后再试。买断后没有网络也能用"
-NEED_FLASH = "写入主机要先激活。" + HOW
-TEMP = ("partition", "saves", "flash")                      # 有临时码的工具
+NEED_SWAP = "开始换卡按次收费，现在没有可用的次数。" + HOW
+NEED_NET = "使用次数记在服务器上，每次开始前要联网核对。现在连不上，请检查网络后再试"
+NEED_FLASH = "写入主机按台收费，现在没有可用的次数。" + HOW
+TEMP = ("partition", "saves", "flash")                      # 有临时码、能按次用的工具
+ORDER_FOR = 8 * DAY                                         # 没说付过款的订单，过了这么久就不再问
 _log = logging.getLogger("nxtoolbox")
 
 
@@ -200,7 +205,7 @@ def _load(name: str) -> str:
 
 
 def _notes() -> dict:
-    """不用签名的小事：上次问服务器的时间、上次看到的免费次数、没处理完的订单。"""
+    """不用签名的小事：上次问服务器的时间、上次看到的使用次数、没处理完的订单。"""
     try:
         notes = json.loads(_load("notes.json") or "{}")
         return notes if isinstance(notes, dict) else {}
@@ -219,12 +224,22 @@ def _ticket(kind: str) -> dict | None:
     return payload if payload and payload.get("kind") == kind and _same(payload.get("machine") or {}, machine()) else None
 
 
+def _owned(tool: str) -> bool:
+    """这个工具买断过没有。"""
+    return bool(_ticket("full")) or tool in _set()
+
+
+def _set() -> list[str]:
+    """新的买断包含哪些工具，没买是空的。"""
+    return [str(tool) for tool in (_ticket("set") or {}).get("tools") or []]
+
+
 def _keep(text: str) -> dict:
     """收下服务器给的授权。"""
     payload = read_ticket(text)
-    if not payload or payload.get("kind") != "full" or not _same(payload.get("machine") or {}, machine()):
+    if not payload or payload.get("kind") not in ("full", "set") or not _same(payload.get("machine") or {}, machine()):
         raise LicenseError("这份授权不是给这台电脑的，或者内容不完整")
-    _save("full.txt", text.strip())
+    _save(f"{payload['kind']}.txt", text.strip())
     return payload
 
 
@@ -300,7 +315,7 @@ def _ask(tool: str | None = None, use_id: str | None = None, **how) -> dict:
     """把结果报给服务器，再问还剩几次；带上 use_id 就是要开始这一次，how 是 temp（要用临时码）和 consoles。
     返回签过名的回答，里面的随机数必须是这次刚编的。"""
     results, nonce = _results(), uuid.uuid4().hex
-    body = {"machine": machine(), "nonce": nonce, "results": results, **({"tool": tool, "id": use_id, **how} if use_id else {})}
+    body = {"machine": machine(), "nonce": nonce, "results": results, **({"tool": tool, "id": use_id} if use_id else {}), **how}
     try:
         answer = _post("free", body)
     except LicenseError as exc:
@@ -341,7 +356,7 @@ def _report_later() -> None:
 
 
 class Use:
-    """一次使用。激活过的不计次数，id 是空的，下面几个方法都什么也不做。"""
+    """一次使用。买断的不计次数，id 是空的，下面几个方法都什么也不做。"""
 
     def __init__(self, tool: str = "", use_id: str = "") -> None:
         self.tool, self.id = tool, use_id
@@ -381,7 +396,7 @@ def begin(tool: str, tool_name: str, held: str = "", offline: bool = False, need
     need_code  免费次数不够格，要买断或临时码才行；内容是没有码时给用户看的话
     consoles  线刷要写的主机，console_ids() 的结果"""
     try:
-        if _ticket("full"):
+        if _owned(tool):
             return Use(), None
         use_id = held or uuid.uuid4().hex
         try:
@@ -390,7 +405,7 @@ def begin(tool: str, tool_name: str, held: str = "", offline: bool = False, need
             if exc.reason == "spent" and held:
                 return begin(tool, tool_name, need_code=need_code, consoles=consoles)
             if exc.reason in ("used_up", "no_code"):
-                raise LicenseError(need_code or (OVER if tool in FREE else NEED), exc.reason) from None
+                raise LicenseError(need_code or (OVER if tool in FREE else NEED_SWAP if tool in TEMP else NEED), exc.reason) from None
             if isinstance(exc, Offline) or exc.reason == "limited":
                 if not held:                                # 可能占上了、只是回答没收到：下次联网退回
                     _write_use(use_id, tool, "failed")
@@ -430,17 +445,19 @@ def _left(uses: dict | None = None) -> dict:
 
 
 def _temps(uses: dict | None = None) -> dict:
-    """每个工具还有几个没用掉的临时码。"""
+    """每个工具按次买的和临时码一共还剩几次。"""
     uses = uses or _notes().get("uses") or {}
     return {tool: int(uses.get(tool, {}).get("temp") or 0) for tool in TEMP}
 
 
-def free_left(tool: str) -> dict:
-    """工具窗口里显示用：激活过是 {"full": True}，不然联网问还剩几次（有临时码时带上 temp），连不上带上 offline。"""
-    if _ticket("full"):
+def free_left(tool: str, consoles: list[str] | None = None) -> dict:
+    """工具窗口里显示用：买断过是 {"full": True}，不然联网问还剩几次（按次买的和临时码另外写在 temp），连不上带上 offline。
+    线刷带上 consoles，这台 30 天内刷过、再刷不扣时有 again。"""
+    if _owned(tool):
         return {"full": True}
     try:
-        uses, extra = _ask()["uses"], {}
+        permit = _ask(**({"consoles": consoles} if consoles else {}))
+        uses, extra = permit["uses"], {"again": True} if permit.get("again") else {}
     except (LicenseError, OSError):
         uses, extra = None, {"offline": True}
     temp = _temps(uses).get(tool)
@@ -452,7 +469,7 @@ def free_left(tool: str) -> dict:
 def start_flash(consoles: list[str], held: str = "") -> tuple[Use, dict | None]:
     """线刷开始写一台主机之前调，consoles 是 console_ids() 的结果，返回和 begin() 一样。接着写（resume）和恢复原样（restore）不要调。
 
-    开始往主机写之前把 use.id 记进写入记录，再调 use.hold() 占住：断电、关掉工具都不会退回，也不会再扣。
+    开始往主机写之前把 use.id 记进写入记录，再调 use.hold() 占住：断电、关掉工具都不会退回，也不会再扣。写成功后 30 天内同一台再刷，服务器也不扣。
     写完调 spend("flash", id)，恢复原样之后调 give_back("flash", id)。上次写到一半又重新写的，把那次的 id 当 held 传进来。"""
     return begin("flash", "线刷", held=held, need_code=NEED_FLASH, consoles=list(consoles))
 
@@ -460,18 +477,18 @@ def start_flash(consoles: list[str], held: str = "") -> tuple[Use, dict | None]:
 # ======== 工具箱首页调用 ========
 
 def state() -> dict:
-    """现在是什么状态，不联网。free 是每个工具还能免费用几次，temp 是还有几个临时码，都是上次问服务器时看到的。"""
-    full = _ticket("full")
-    notes, here = _notes(), machine()
+    """现在是什么状态，不联网。full 是全部工具都不限次，set 是买断了哪些工具。free 是每个工具还能免费用几次，temp 是按次买的和临时码
+    还剩几次，都是上次问服务器时看到的。orders 是说过付款、还没确认的订单 {买的哪一项: 订单号}。"""
+    full, part, here = bool(_ticket("full")), _set(), machine()
     return {
-        "full": bool(full), "code": _load("code.txt").strip() if full else "",
+        "full": full, "set": part, "code": _load("code.txt").strip() if full or part else "",
         "free": _left(), "temp": _temps(),
-        "order": notes.get("order"), "machine": f"{here['board']}-{here['win']}",
+        "orders": {o["item"]: no for no, o in _orders().items() if o.get("claimed")}, "machine": f"{here['board']}-{here['win']}",
     }
 
 
 def activate(text: str, replace: str | None = None) -> dict:
-    """输入激活码。也认作者用第二把密钥手工签的授权（一长串带点的文字）。返回新的状态和 kind；临时码的 kind 是 temp，另外带上 tool。"""
+    """输入激活码。也认作者用第二把密钥手工签的授权（一长串带点的文字）。返回新的状态和 kind；临时码和按次的码 kind 是 temp，另外带上 tool。"""
     text = str(text or "").strip()
     if not text:
         raise LicenseError("请输入激活码")
@@ -480,62 +497,89 @@ def activate(text: str, replace: str | None = None) -> dict:
         code = ""
     else:
         nonce = uuid.uuid4().hex
-        answer = _post("activate", {"code": text, "machine": machine(), "nonce": nonce, **({"replace": replace} if replace else {})})
+        answer = _post("activate", {"code": text, "machine": machine(), "nonce": nonce, "v": RULES, **({"replace": replace} if replace else {})})
         ticket, code = answer["ticket"], text.upper()
-        if answer.get("tool"):                              # 临时码：记在服务器上，这里只更新显示的次数
+        if answer.get("tool"):                              # 按次的码：记在服务器上，这里只更新显示的次数
             permit = read_ticket(ticket)
             _show(permit if permit and permit.get("nonce") == nonce else None)
             return {"kind": "temp", "tool": answer["tool"], **state()}
-    _keep(ticket)
+    kind = _keep(ticket)["kind"]
     _save("code.txt", code)
-    return {"kind": "full", **state()}
+    return {"kind": kind, **state()}
 
 
 def shop() -> dict:
+    """能买的几项和价格，见 server/rules.js 的 _items()。"""
     return _post("info")
 
 
-def _order(answer: dict) -> dict:
-    """订单有了结果就记下来；到账确认了就直接激活。"""
-    if answer.get("state") == "done":
-        _keep(answer["ticket"])
-        _save("code.txt", answer["code"])
-    ended = answer.get("state") in ("done", "closed")
-    _note(order=None if ended else answer["no"])
+def _orders() -> dict:
+    """没处理完的订单 {订单号: {item, claimed, at}}。0.5.1 以前只记一个订单号。"""
+    notes = _notes()
+    orders = notes["orders"] if isinstance(notes.get("orders"), dict) else {}
+    old = notes.get("order")
+    return {**({str(old): {"item": "", "claimed": True, "at": int(time.time())}} if old else {}), **orders}
+
+
+def _forget_order(no: str) -> None:
+    _note(order=None, orders={n: o for n, o in _orders().items() if n != no} or None)
+
+
+def _order(name: str, body: dict) -> dict:
+    """问一笔订单，有了结果就记下来。到账确认了：买断的直接激活，按次的更新显示的次数。"""
+    nonce = uuid.uuid4().hex
+    answer = _post(name, {**body, "machine": machine(), "nonce": nonce})
+    no, status = answer["no"], answer.get("state")
+    if status == "done":
+        if answer.get("tool"):
+            permit = read_ticket(answer["ticket"])
+            _show(permit if permit and permit.get("nonce") == nonce else None)
+        else:
+            _keep(answer["ticket"])
+            _save("code.txt", answer["code"])
+    if status in ("done", "closed"):
+        _forget_order(no)
+    else:
+        known = _orders()
+        _note(order=None, orders={**known, no: {"item": answer.get("item") or "", "claimed": status != "open", "at": known.get(no, {}).get("at") or int(time.time())}})
     return {k: v for k, v in answer.items() if k != "ticket"}
 
 
-def order() -> dict:
-    return _order(_post("order", {"machine": machine()}))
+def order(item: str) -> dict:
+    """买一项，item 是 shop() 里的 id。"""
+    return _order("order", {"item": str(item)})
 
 
 def claim(no: str) -> dict:
-    return _order(_post("claim", {"no": str(no), "machine": machine()}))
+    return _order("claim", {"no": str(no)})
 
 
 def order_state(no: str) -> dict:
-    return _order(_post("orderstate", {"no": str(no), "machine": machine()}))
+    return _order("orderstate", {"no": str(no)})
 
 
 def refresh() -> dict:
-    """工具箱打开时在后台跑一次：关着的时候订单可能已经确认了；买断的隔几天问一次还在不在。连不上就算了。"""
-    notes = _notes()
+    """工具箱打开时、有订单在等的时候在后台跑：订单可能已经确认了；买断的隔几天问一次还在不在。连不上就算了。"""
     try:
-        full = _ticket("full")
-        if not full:
+        if not _ticket("full"):
             report_uses()
-        if not full and notes.get("order"):
+        for no, known in _orders().items():
+            if not known.get("claimed") and time.time() > int(known.get("at") or 0) + ORDER_FOR:
+                _forget_order(no)
+                continue
             try:
-                order_state(notes["order"])
+                order_state(no)
             except Offline:
                 raise
             except LicenseError:
-                _note(order=None)
-        elif full and int(time.time()) >= int(notes.get("checked") or 0) + CHECK_EVERY:
-            answer = _post("check", {"id": full["id"], "machine": machine()})
-            gone = read_ticket(answer.get("ticket") or "") if answer.get("state") == "revoked" else None
-            if gone and gone.get("kind") == "revoked" and gone.get("id") == full["id"]:
-                (FOLDER / "full.txt").unlink(missing_ok=True)
+                _forget_order(no)
+        held = [t for t in (_ticket("full"), _ticket("set")) if t]
+        if held and int(time.time()) >= int(_notes().get("checked") or 0) + CHECK_EVERY:
+            for ticket in held:
+                answer = _post("check", {"id": ticket["id"], "machine": machine()})
+                gone = read_ticket(answer.get("ticket") or "") if answer.get("state") == "revoked" else None
+                if gone and gone.get("kind") == "revoked" and gone.get("id") == ticket["id"]:
+                    (FOLDER / f"{ticket['kind']}.txt").unlink(missing_ok=True)
             _note(checked=int(time.time()))
     except (LicenseError, OSError) as exc:
         _log.warning("没能核对授权：%r", exc)

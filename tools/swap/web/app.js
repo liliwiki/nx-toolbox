@@ -5,7 +5,7 @@ let api;
 // 一开始就展开的：认不出来的软件要让人看到；它和移植游戏都在 switch 里，里面这一层也不用再点一次
 const OPEN_GROUPS = ['unknown'], OPEN_DIRS = ['unknown|switch', 'ports|switch'];
 const S = { page: 'update', phase: 'empty', cards: [], card: null, plan: null, source: { kind: 'none' }, sourceBusy: true,
-  open: new Set(OPEN_GROUPS), openDirs: new Set(OPEN_DIRS), lazy: new Map(), icons: new Map(), loading: new Set(), justOpened: null, opts: {}, done: null, extras: null, job: false, skip: null, notice: '', stamp: null, planNo: 0 };
+  open: new Set(OPEN_GROUPS), openDirs: new Set(OPEN_DIRS), lazy: new Map(), icons: new Map(), loading: new Set(), justOpened: null, opts: {}, done: null, extras: null, job: false, skip: null, notice: '', stamp: null, planNo: 0, emu: null };
 const VIEW = {};
 const POLL_CARDS_MS = 1500, POLL_STAMP_MS = 3000;   // 认卡 1.5 秒一次；卡上内容 3 秒看一次，变了就重新计算
 const STEP_CLEAN = '清理旧文件', STEP_INSTALL = '安装新文件', STEP_VERIFY = '校验', STEP_EXTRAS = '写入附加功能';
@@ -58,13 +58,22 @@ async function refreshCard() {
   if (S.card !== card) return;
   if (r.card) S.card = r.card;
   await loadPlan();
+  if (S.emu && !S.emu.version) loadEmu(true);     // 刚放了密钥进去，可能就认得出来了
+}
+/* 虚拟系统的版本，还有选的整合包支不支持它。要读一会儿卡，读好了再补上 */
+async function loadEmu(again) {
+  const card = S.card; if (!card) return;
+  const r = await api.emu_system(card.path, !!again);
+  if (S.card !== card) return;
+  S.emu = r; paintDevice();
+  if (S.phase === 'ready') paintHero();
 }
 /* 任务开始了：之前取的指纹和正在算的计划都作废 */
 function cardBusy() { S.planNo++; S.stamp = null; }
-function pick(card) { S.icons.clear(); S.card = card; S.phase = 'ready'; S.plan = null; S.done = null; S.notice = ''; if (S.page === 'update') draw(); loadPlan(); loadExtras(); }
+function pick(card) { S.icons.clear(); S.card = card; S.phase = 'ready'; S.plan = null; S.done = null; S.notice = ''; S.emu = null; if (S.page === 'update') draw(); loadPlan(); loadExtras(); loadEmu(true); }
 /* 用户改了勾选：如果还停在"完成"页，就回到可以再次更新的状态 */
 function replan() { if (S.phase === 'done') { S.phase = 'ready'; S.done = null; paintHero(); } loadPlan(); }
-function reset() { S.planNo++; S.card = null; S.plan = null; S.stamp = null; S.done = null; S.phase = 'empty'; S.cards = []; S.open = new Set(OPEN_GROUPS); S.openDirs = new Set(OPEN_DIRS); S.lazy.clear(); S.icons.clear(); draw(); }
+function reset() { S.planNo++; S.card = null; S.emu = null; S.plan = null; S.stamp = null; S.done = null; S.phase = 'empty'; S.cards = []; S.open = new Set(OPEN_GROUPS); S.openDirs = new Set(OPEN_DIRS); S.lazy.clear(); S.icons.clear(); draw(); }
 async function pickFolder() {
   const r = await api.pick_card();
   if (r.cancelled) return;
@@ -85,7 +94,7 @@ async function loadSource(kind, path) {
     }
     return;
   }
-  S.source = r;
+  S.source = r; loadEmu();
   if (r.error && kind === 'local') tell('不能用这个压缩包', esc(r.error));
   if (S.card && S.phase === 'ready') await loadPlan(); else paintHero();
   loadExtras();     // 下载菜单的地址写在整合包里，换了整合包可能要重新读

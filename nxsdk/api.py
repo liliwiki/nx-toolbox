@@ -359,7 +359,14 @@ class BaseApi:
         return info
 
     def _shutdown(self) -> None:
-        """窗口关掉之后、程序退出之前调一次。工具要收尾（删临时下载等）就重写它。"""
+        """窗口关掉之后、程序退出之前调一次。任务还在跑的话，在这里让它停下来。"""
+
+    def _busy(self) -> bool:
+        return False
+
+    def _tidy(self) -> None:
+        """删掉这个工具产生的、以后用不到的文件，用户设成保留的（tidy.kept）除外。
+        没做完的、还原要用的、用户自己要的东西不能删。同一个工具的最后一个窗口关掉后调；上次没正常关的话，这次打开前补调。见 nxsdk/tidy.py。"""
 
     def settings(self) -> dict:
         return load_settings()

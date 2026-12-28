@@ -9,12 +9,13 @@ from __future__ import annotations
 import base64
 import io
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from core import card, extras, firmware, patches, plan, ports, rules, run, snapshots, source, store, ultra
-from nxsdk import api
+from core import card, emu, extras, firmware, patches, plan, ports, rules, run, snapshots, source, store, ultra
+from nxsdk import api, tidy
 from nxsdk.api import BaseApi, Cancelled, Job
 
 
@@ -54,20 +55,29 @@ class Api(BaseApi):
         self._menu: extras.Menu | None = None     # 在线菜单；_menu_url 是读它用的地址，换了地址才重新读
         self._menu_url: str | None = None
         self._menu_error = ""
+        self._own_menu = False                    # 整合包或者卡上自己带「在线下载」菜单；没有的话用的是默认那份
         self._sizes: dict = {}                    # 下载内容多大（id → 字节），问过就不再问
         self._titles: dict = {}                   # 附加功能 id → 名字（最近一次读到的菜单），页面显示用
         self._paths: dict = {}                    # 下载内容会往卡上写哪些文件（id → 路径），看卡上装没装过
         self._store_cat: list[dict] | None = None  # 商店软件清单（repo.json），读过就不再读
+        self._emu: dict[str, str] = {}            # 卡的位置 → 虚拟系统的版本，连着的时候只读一次
+        self._emu_lock = threading.Lock()
         source.sweep()                 # 上次没正常关窗口（崩溃、被结束）留下的下载
+        source.load_kept()
 
     def _shutdown(self) -> None:
-        """关窗口：还在跑的任务先停下，再删掉这个窗口下载的整合包和固件。"""
+        """关窗口：还在跑的任务先停下，再删掉这个窗口下载的整合包和固件（用户要保留的挪出来）。"""
         if self._busy():
             self._job.cancel()
             deadline = time.time() + CLOSE_WAIT
             while self._busy() and time.time() < deadline:
                 time.sleep(0.1)
-        source.close()
+        source.close(tidy.kept(TOOL_ID, "downloads"))
+
+    def _tidy(self) -> None:
+        if not tidy.kept(TOOL_ID, "downloads"):
+            tidy.remove(source.KEPT_DIR)
+        snapshots.trim(snapshots.MAX_SNAPSHOTS if tidy.kept(TOOL_ID, "snapshots") else 1)
 
     # ---- 设置 ----
 
@@ -126,6 +136,18 @@ class Api(BaseApi):
         except OSError as exc:
             return {"error": api.explain(exc)}
 
+    def emu_system(self, path: str, again: bool = False) -> dict:
+        """虚拟系统的版本，认不出来是空的；too_new 是现在选的整合包不支持它。要读卡，页面单独来问，不耽误别的。again：刚插上的卡，重新读。"""
+        with self._emu_lock:
+            if again or path not in self._emu:
+                try:
+                    self._emu[path] = "" if self._busy() else emu.version(path)
+                except Exception as exc:           # 只是多显示一个版本，出什么错都不能耽误换包
+                    api.report(exc, "读虚拟系统的版本")
+                    self._emu[path] = ""
+            found = self._emu[path]
+        return {"version": found, "too_new": emu.too_new(found, self._listing.hos if self._listing else None)}
+
     def eject(self, path: str, force: bool = False) -> dict:
         """弹出存储卡。被别的程序占着时返回 {"busy": True}，页面问过用户再带 force 强制弹出。"""
         return card.eject(path, bool(force))
@@ -182,8 +204,8 @@ class Api(BaseApi):
 
     # ---- 附加功能 ----
 
-    def _menu_address(self, card_path: str | None) -> str:
-        """「在线下载」菜单的地址：整合包里写的，没有就看卡上的，都没有用默认的。"""
+    def _menu_address(self, card_path: str | None) -> str | None:
+        """「在线下载」菜单的地址：整合包里写的，没有就看卡上的，都没有是 None。"""
         if self._listing and self._listing.menu_url:
             return self._listing.menu_url
         if card_path:
@@ -195,11 +217,18 @@ class Api(BaseApi):
                     return url
             except OSError:
                 pass
-        return extras.MENU_URL
+        return None
+
+    def _package_has_menu(self) -> bool:
+        """7z、rar 的整合包不解压读不到菜单里的地址，只看有没有那个文件。"""
+        menu = f"{extras.PACKAGES}/{extras.MORE_INI}".lower()
+        return bool(self._listing) and any(f.replace("\\", "/").lower() == menu for f in self._listing.files)
 
     def _load_menu(self, card_path: str | None, reload: bool) -> None:
         """在线菜单换了地址或者要求重新读时才联网。"""
         url = self._menu_address(card_path)
+        self._own_menu = bool(url) or self._package_has_menu()
+        url = url or extras.MENU_URL       # amiibo、FPS 补丁这些哪家的包都能用
         if reload or url != self._menu_url:
             self._menu_url, self._menu_error, self._sizes, self._paths = url, "", {}, {}
             try:
@@ -219,6 +248,8 @@ class Api(BaseApi):
             base = ultra.Base(None, (), (_MenuFiles(self._listing.menu_texts), self._listing.files))
         disk = ultra.Disk(base, source.session_dir())
         catalog = extras.build(disk, texts)
+        if not self._own_menu:
+            catalog.hide_own()
         for item in catalog.items:
             item.size = self._sizes.get(item.id)
         extras.probe_sizes(catalog.items)
@@ -247,7 +278,7 @@ class Api(BaseApi):
 
     def _installed(self, catalog: extras.Catalog, disk: ultra.Disk, card_path: str) -> set[str]:
         """卡上已经装了的下载内容（在主机上装的也算）：看它会写的文件卡上有没有。"""
-        items = [i for i in catalog.items if i.kind == "action" and not i.remove]
+        items = [i for i in catalog.items if i.content]
         todo = [i for i in items if i.id not in self._paths]
         if todo:
             texts = self._menu.texts if self._menu else {}
@@ -327,7 +358,8 @@ class Api(BaseApi):
             return {"error": reason}
         settings = self._settings()
         picks = plan.picks_of(settings, False)
-        if not any(i in self._titles for i in picks.actions):
+        picks.actions = [i for i in picks.actions if i in self._titles]
+        if not picks.actions:
             return {"error": "还没有勾选下载内容"}
         snap = bool(settings["snapshot"])
         texts = self._menu.texts if self._menu else {}
@@ -624,6 +656,7 @@ class Api(BaseApi):
     def _run(self, title: str, steps: list[str], work, card_path: str, hurt: str = "可从快照恢复") -> dict:
         """hurt：停止时卡上已经改动了，日志里补一句怎么回事。"""
         def logged(job: Job):
+            snapshots.begin()
             try:
                 result = work(job)
             except Cancelled:
@@ -632,6 +665,7 @@ class Api(BaseApi):
             except Exception as exc:
                 api.oplog_add(TOOL_NAME, title, f"失败：{api.explain(exc)}", ok=False)
                 raise
+            snapshots.finished()
             api.oplog_add(TOOL_NAME, title, result.pop("log", card_path))
             return result
 
@@ -764,7 +798,7 @@ class Api(BaseApi):
     # ---- 快照 ----
 
     def snapshots(self) -> dict:
-        return {"items": snapshots.list_all(), "mb": snapshots.total_mb(), "max": snapshots.MAX_SNAPSHOTS}
+        return {"items": snapshots.list_all(), "mb": snapshots.total_mb(), "max": snapshots.MAX_SNAPSHOTS, "kept": tidy.kept(TOOL_ID, "snapshots")}
 
     def snapshot_restore(self, snapshot_id: str, card_path: str) -> dict:
         reason = self._check_start(card_path)

@@ -24,7 +24,8 @@ import support  # noqa: E402
 from support import write  # noqa: E402
 
 api = support.load_tool("swap")
-from core import card, extras, firmware, plan, rules, run, source  # noqa: E402  （要在加载工具之后，core 才是换包的）
+from nxsdk import archive, tidy  # noqa: E402
+from core import card, emu, extras, firmware, plan, rules, run, snapshots, source  # noqa: E402  （要在加载工具之后，core 才是换包的）
 from core.plan import F_COPY, F_DOWNLOAD, S_DOWNLOAD, S_INSTALL, S_VERIFY  # noqa: E402
 
 KEEP, DEL = True, False
@@ -728,7 +729,7 @@ class MixedArchiveTest(CardTest):
         for i in range(NCA_COUNT):
             write(folder, f"src/固件19.0.1/{i:02d}.nca", f"nca {i}")
         path = str(folder / "包.7z")
-        subprocess.run([str(source.BIN_7Z), "a", path, str(folder / "src" / "*")], capture_output=True, check=True)
+        subprocess.run([str(archive.BIN_7Z), "a", path, str(folder / "src" / "*")], capture_output=True, check=True)
         picked = api.use_source("local", path)
         self.assertEqual(picked["kind"], "local", picked)
         self.assertEqual(picked["also_firmware"], ["固件19.0.1"])
@@ -801,6 +802,35 @@ class FirmwareStopTest(CardTest):
         self.assertTrue(state["cancelled"], state)
         self.assertTrue(state["danger"], "卡上本来就有这个文件夹，没法还原，要告诉用户")
         self.assertTrue((self.root / "19.0.1/old.txt").exists())
+
+
+class EmuSystemTest(CardTest):
+    """虚拟系统的版本：整合包不支持就提醒，认不出来也照样能换包。"""
+
+    def setUp(self):
+        super().setUp()
+        api._emu.clear()
+        self.addCleanup(setattr, api, "_listing", api._listing)
+
+    def test_warns_when_package_is_older_than_the_system(self):
+        with mock.patch.object(emu, "version", return_value="23.6.0") as read:
+            for hos, too_new in (("23.5.0", True), ("22.10.0", True), ("23.6.0", False), ("24.0.0", False), (None, False)):
+                api._listing = mock.Mock(hos=hos)
+                self.assertEqual(api.emu_system(str(self.card)), {"version": "23.6.0", "too_new": too_new}, hos)
+            api._listing = None                                                # 不装整合包，只清理
+            self.assertFalse(api.emu_system(str(self.card))["too_new"])
+            self.assertEqual(read.call_count, 1)                               # 换整合包不用重新读卡
+            api.emu_system(str(self.card), True)
+            self.assertEqual(read.call_count, 2)
+
+    def test_unknown_is_silent(self):
+        api._listing = mock.Mock(hos="1.0.0")
+        nothing = {"version": "", "too_new": False}
+        self.assertEqual(api.emu_system(str(self.card)), nothing)
+        with mock.patch.dict(sys.modules, {"nxsdk.horizon": None}):            # 公开的源码里没有这部分
+            self.assertEqual(api.emu_system(str(self.card), True), nothing)
+        with mock.patch.object(emu, "version", side_effect=ValueError("读不懂")):
+            self.assertEqual(api.emu_system(str(self.card), True), nothing)
 
 
 class NotACardTest(unittest.TestCase):
@@ -1149,6 +1179,27 @@ class CacheFolderTest(unittest.TestCase):
         source.close()
         self.assertFalse(folder.exists())
 
+    def test_kept_downloads_are_there_next_time(self):
+        self.addCleanup(tidy.set_kept, "swap", "downloads", False)
+        url, folder = "https://example.com/package.zip", source.session_dir()
+        path = write(folder, "d1/package.zip", "zip")
+        source._entries[url] = {"path": str(path), "size": 3, "etag": "a", "modified": None}
+        tidy.set_kept("swap", "downloads", True)
+        api._shutdown()
+        api._tidy()
+        self.assertFalse(folder.exists())
+        self.assertFalse(source.has(url))
+        source.load_kept()
+        self.assertTrue(source.lookup(url, {"size": 3, "etag": "a"}))
+        api._shutdown()                                # 没有新下载的，再关一次也还在
+        source.load_kept()
+        self.assertIsNone(source.lookup(url, {"size": 3, "etag": "b"}), "服务器上换了")
+        self.assertEqual(list(source.KEPT_DIR.glob("*")), [], "换了的就不留了")
+        support.write(source.KEPT_DIR, "a/package.zip", "zip")
+        tidy.set_kept("swap", "downloads", False)
+        api._tidy()
+        self.assertFalse(source.KEPT_DIR.exists())
+
     @unittest.skipUnless(os.name == "nt", "靠 Windows 上打开的文件删不掉来判断窗口还开着")
     def test_sweep_skips_windows_still_open(self):
         alive, dead = source.CACHE_DIR / "walive", source.CACHE_DIR / "wdead"
@@ -1164,6 +1215,65 @@ class CacheFolderTest(unittest.TestCase):
             handle.close()
         source.sweep()
         self.assertFalse(alive.exists())
+
+
+class SnapshotTrimTest(unittest.TestCase):
+    """关掉工具后快照只留最近一份；前面有没做成的，那几份也留着，里面才是卡没动过之前的样子。"""
+
+    def setUp(self):
+        snapshots.delete_all()
+        self.addCleanup(snapshots.delete_all)
+        self.addCleanup(tidy.set_kept, "swap", "snapshots", False)
+        self.card = support.temp_dir(self, "nxsnap_")
+        write(self.card, "a.txt", "1")
+
+    def make(self, *finished) -> list[str]:
+        names = []
+        for number, ok in enumerate(finished):
+            with mock.patch.object(snapshots.time, "strftime", side_effect=[f"20260101_00000{number}", "2026-01-01 00:00"]):
+                snapshots.begin()
+                names.append(snapshots.create(str(self.card), "更新", [("a.txt", False)], lambda *_: None, lambda: None)["id"])
+            if ok:
+                snapshots.finished()
+        return names
+
+    def left(self) -> list[str]:
+        listed = [s["id"] for s in snapshots._load()]
+        self.assertEqual(sorted(p.name for p in snapshots.SNAPSHOT_DIR.iterdir() if p.is_dir()), listed)
+        return listed
+
+    def test_only_the_last(self):
+        names = self.make(True, True, True)
+        api._tidy()
+        self.assertEqual(self.left(), names[-1:])
+
+    def test_failed_ones_before_it_stay(self):
+        names = self.make(True, True, False, False, True)
+        api._tidy()
+        self.assertEqual(self.left(), names[2:])
+
+    def test_last_one_failed(self):
+        names = self.make(True, False)
+        api._tidy()
+        self.assertEqual(self.left(), names[1:])
+
+    def test_kept(self):
+        names = self.make(True, True, True)
+        tidy.set_kept("swap", "snapshots", True)
+        api._tidy()
+        self.assertEqual(self.left(), names)
+
+    def test_another_job_does_not_finish_it(self):
+        self.make(False)
+        snapshots.begin()
+        snapshots.finished()
+        self.assertFalse(snapshots._load()[0]["finished"])
+
+    def test_half_made_folder_goes(self):
+        names = self.make(True)
+        write(snapshots.SNAPSHOT_DIR, "20250101_000000/a.txt", "1")
+        api._tidy()
+        self.assertEqual(self.left(), names)
 
 
 if __name__ == "__main__":

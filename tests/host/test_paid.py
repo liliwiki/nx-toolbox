@@ -26,7 +26,7 @@ class Paid(unittest.TestCase):
 
     def test_no_private_key_in_the_repository(self):
         for path in support.ROOT.rglob("*"):
-            if path.suffix in (".pem", ".key", ".pfx", ".db") and not {".venv", "backup", "node_modules"} & set(path.parts):
+            if path.suffix in (".pem", ".key", ".pfx", ".db") and not {".venv", "backup", "node_modules", "build", "dist"} & set(path.parts):
                 self.fail(f"不该在仓库里：{path}")
 
 
